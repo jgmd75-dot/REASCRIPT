@@ -1,0 +1,664 @@
+desc:M-Ultra [mastering filter] (GFX V5)
+//tags: filter mastering high-pass low-pass rumble DC mono bass vinyl stereo v5
+//author: GardenFX
+// by JGWizrad / Garden FX (GFX)
+// Requires gfx-v5-output, gfx-v5-ui, gfx-v5-panel, gfx-v5-bypass, gfx-v5-v5-parts, gfx-v5-sliders (.jsfx-inc) in the same folder.
+
+slider21:psw_view=0<0,1,1{Panel only,Show all}>-Parameter sliders
+slider1:0<0,1,1{Off,On}>-Bypass
+slider2:1<0,1,1{Off,On}>-HPF in
+slider3:22<5,110,0.1>-HPF frequency (Hz)
+slider4:3<0,7,1{6 dB/oct,12 dB/oct,18 dB/oct,24 dB/oct,30 dB/oct,36 dB/oct,42 dB/oct,48 dB/oct}>-HPF slope
+slider5:100<0,100,0.1>-HPF mix (%)
+slider6:0<0,1,1{Off,On}>-HPF listen
+slider7:0<0,100,0.1>-Weight (%)
+slider8:0<0,2,1{Even,Odd,Both}>-Weight harmonics
+slider9:0<0,100,0.1>-Lift (%)
+slider10:0<-24,0,0.1>-Clamp (dBFS, 0 = off)
+slider11:1<0,1,1{Off,On}>-LPF in
+slider12:22<10,44,0.01>-LPF frequency (kHz)
+slider13:1<0,5,1{12 dB/oct,24 dB/oct,36 dB/oct,48 dB/oct,72 dB/oct,96 dB/oct}>-LPF slope
+slider14:100<0,100,0.1>-LPF mix (%)
+slider15:0<0,1,1{Off,On}>-LPF listen
+slider16:0<0,1,1{Off,On}>-LPF gate
+slider17:-120<-120,-60,0.5>-HF noise (dBFS, -120 = off)
+slider18:0<0,11,1{Off,22 Hz,33 Hz,44 Hz,55 Hz,66 Hz,77 Hz,88 Hz,99 Hz,110 Hz,220 Hz,330 Hz}>-Mono bass
+slider19:0<-12,12,0.1>-Output (dB)
+slider20:prs_sel=0<0,10,1{No preset,Init,Gentle Guard,Vinyl Cut,Stream Master,Broadcast,Tape Transfer,Club Low End,Hi-Res Guard,Listen Low,Listen High}>-Preset
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+import gfx-v5-output.jsfx-inc
+import gfx-v5-ui.jsfx-inc
+import gfx-v5-panel.jsfx-inc
+import gfx-v5-bypass.jsfx-inc
+import gfx-v5-v5-parts.jsfx-inc
+import gfx-v5-sliders.jsfx-inc
+
+@init
+function psw_all(v) ( slider_show(2097151, v); );
+function psw_allg(v) ( slider_show(2097151, v); );
+#ui_man = "gfx-v5-m-ultra";
+ext_noinit = 1;
+
+IFC = 100000; UFC = 100100;
+C_RH = 100150; C_RL = 100154; C_BM = 100158; C_CL = 100162; C_MO = 100170;
+C_H1 = 100174; C_H2 = 100178; C_D1 = 100182; C_D2 = 100186; C_DT = 100190;
+MST = 100200;
+IW = 100500; IWT = 100510; IK = 100520; IKT = 100530;
+UW = 100550; UWT = 100560; UK = 100570; UKT = 100580;
+RM = 100600;
+
+function mu_tn(x) ( abs(x) < 0.000000000001 ? 0 : x; );
+function mu_bk(n, j) ( 2 * cos((2 * j + 1 + (n & 1)) * $pi / (2 * n)); );
+function mu_uord(i) ( i < 0.5 ? 2 : i < 1.5 ? 4 : i < 2.5 ? 6 : i < 3.5 ? 8 : i < 4.5 ? 12 : 16; );
+function mu_mof(i) ( i < 0.5 ? 0 : i < 9.5 ? 11 * (i + 1) : i < 10.5 ? 220 : 330; );
+function mu_coef(p, g, k) local(a) ( a = 1 / (1 + g * (g + k)); p[0] = a; p[1] = g * a; p[2] = g * g * a; p[3] = k; );
+function mu_svf(x, pc, ps) local(v1, v2, v3) (
+  v3 = x - ps[1]; v1 = pc[0] * ps[0] + pc[1] * v3; v2 = ps[1] + pc[1] * ps[0] + pc[2] * v3;
+  ps[0] = 2 * v1 - ps[0]; ps[1] = 2 * v2 - ps[1];
+  mu_bp = v1; mu_lp = v2; mu_hp = x - pc[3] * v1 - v2;
+);
+function mu_chain(x, pc, ps, w, n, lp) local(i, y, v1, v2, v3, o) (
+  y = x; i = 0;
+  loop(n,
+    v3 = y - ps[1]; v1 = pc[0] * ps[0] + pc[1] * v3; v2 = ps[1] + pc[1] * ps[0] + pc[2] * v3;
+    ps[0] = 2 * v1 - ps[0]; ps[1] = 2 * v2 - ps[1];
+    o = lp ? v2 : y - pc[3] * v1 - v2;
+    y += w[i] * (o - y);
+    pc += 4; ps += 2; i += 1;
+  );
+  y;
+);
+
+function mu_targets() local(n, j, on) (
+  on = slider2 >= 0.5;
+  mu_lft = log(min(max(slider3, 5), 110)) / log(2);
+  n = floor(min(max(slider4, 0), 7) + 0.5) + 1;
+  j = 0; loop(4, j < floor(n / 2) ? ( IWT[j] = 1; IKT[j] = mu_bk(n, j); ) : IWT[j] = 0; j += 1; );
+  IWT[4] = n & 1;
+  mu_imt = on ? min(max(slider5, 0), 100) / 100 : 0;
+  mu_lit = on && slider6 >= 0.5;
+  mu_rwt = on ? min(max(slider7, 0), 100) / 100 * 0.7 : 0;
+  j = floor(min(max(slider8, 0), 2) + 0.5);
+  mu_cet = j == 0 ? 1 : j == 1 ? 0 : 0.7; mu_cot = j == 0 ? 0 : j == 1 ? 1 : 0.7;
+  mu_bmt = on ? min(max(slider9, 0), 100) / 100 : 0;
+  mu_cwt = slider10 < -0.05; mu_ctt = 10 ^ (min(max(slider10, -24), 0) / 20);
+  on = slider11 >= 0.5;
+  mu_lut = log(min(max(slider12, 10), 44) * 1000) / log(2);
+  n = mu_uord(floor(min(max(slider13, 0), 5) + 0.5));
+  j = 0; loop(8, j < n / 2 ? ( UWT[j] = 1; UKT[j] = mu_bk(n, j); ) : UWT[j] = 0; j += 1; );
+  mu_umt = on ? min(max(slider14, 0), 100) / 100 : 0;
+  mu_ult = on && slider15 >= 0.5;
+  mu_gon = on && slider16 >= 0.5;
+  mu_dnt = slider17 > -119.9 ? 10 ^ (slider17 / 20) : 0;
+  j = mu_mof(floor(min(max(slider18, 0), 11) + 0.5));
+  mu_mwt = j > 0; j > 0 ? mu_lmt = log(j) / log(2);
+  mu_ogt = 10 ^ (min(max(slider19, -12), 12) / 20);
+);
+
+function mu_tick() local(f, g, i, fu, r, t) (
+  mu_lf += mu_kc * (mu_lft - mu_lf); f = 2 ^ mu_lf; g = tan($pi * f / srate);
+  i = 0; loop(4, IK[i] += mu_kq * (IKT[i] - IK[i]); mu_coef(IFC + i * 4, g, IK[i]); i += 1; );
+  mu_ig = g / (1 + g);
+  mu_coef(C_RH, g, 1.4142135623730951);
+  mu_coef(C_RL, tan($pi * min(6 * f, 0.45 * srate) / srate), 1.4142135623730951);
+  mu_coef(C_BM, tan($pi * 1.6 * f / srate), 1.25);
+  mu_lu += mu_kc * (mu_lut - mu_lu); fu = min(2 ^ mu_lu, 0.49 * srate); g = tan($pi * fu / srate);
+  i = 0; loop(8, UK[i] += mu_kq * (UKT[i] - UK[i]); mu_coef(UFC + i * 4, g, UK[i]); i += 1; );
+  mu_coef(C_D1, g, 1.8477590650225735); mu_coef(C_D2, g, 0.7653668647301796); mu_coef(C_DT, g, 1.4142135623730951);
+  mu_fu = fu; mu_fus = fu / srate;
+  mu_lm += mu_kc * (mu_lmt - mu_lm); mu_coef(C_MO, tan($pi * 2 ^ mu_lm / srate), 1.4142135623730951);
+  r = sqrt(mu_er / (mu_ex + 0.000000000001));
+  t = mu_bm * 6 * min(1, r * 3);
+  mu_bdb += (t > mu_bdb ? mu_kba : mu_kbr) * (t - mu_bdb);
+  mu_bg = (10 ^ (mu_bdb / 20) - 1) * 1.25;
+  mu_dw = mu_dn / 0.408 / sqrt(max(0.02, 1 - 2 * mu_fus));
+);
+
+function mu_inf(x, c) local(ps, h, v, lo, r, e, u, hr, y) (
+  ps = MST + c * 100;
+  h = mu_chain(x, IFC, ps, IW, 4, 0);
+  v = (h - ps[8]) * mu_ig; lo = v + ps[8]; ps[8] = lo + v;
+  h -= IW[4] * lo;
+  r = x - h;
+  mu_ers += r * r; mu_exs += x * x;
+  mu_svf(h, C_BM, ps + 14); h += mu_bg * mu_bp;
+  mu_rw > 0.00001 ? (
+    e = max(abs(r), ps[9] * mu_rel); ps[9] = e;
+    u = r / max(e, 0.000000001);
+    hr = e * (mu_ce * (2 * u * u - 1) + mu_co * (4 * u * u * u - 3 * u));
+    mu_svf(hr, C_RH, ps + 10); mu_svf(mu_hp, C_RL, ps + 12);
+    h += mu_rw * mu_lp;
+  );
+  y = x + mu_im * (h - x);
+  RM[c] = x - y;
+  y;
+);
+function mu_clamp(y, c) local(ps, lb, hb, a, z, t) (
+  ps = MST + c * 100;
+  mu_svf(y, C_CL, ps + 16); mu_svf(mu_lp, C_CL, ps + 18); lb = mu_lp;
+  mu_svf(y, C_CL, ps + 48); mu_svf(mu_hp, C_CL, ps + 50); hb = mu_hp;
+  t = mu_ct; a = abs(lb);
+  a > 0.5 * t ? (
+    z = min((a - 0.5 * t) / (0.5 * t), 3); z = z * (27 + z * z) / (27 + 9 * z * z);
+    lb = (lb > 0 ? 1 : -1) * 0.5 * t * (1 + z);
+  );
+  y + mu_cw * (hb + lb - y);
+);
+function mu_ult(x, c) local(ps, l, y) (
+  ps = MST + c * 100 + 20;
+  l = mu_chain(x, UFC, ps, UW, 8, 1);
+  y = x + mu_um * mu_gw * (l - x);
+  RM[2 + c] = x - y;
+  y;
+);
+
+#mu_pm = "Init|Gentle Guard|Vinyl Cut|Stream Master|Broadcast|Tape Transfer|Club Low End|Hi-Res Guard|Listen Low|Listen High";
+function mu_pi(fq, sl, mx, wt, ch, lf, cl) ( slider2 = 1; slider3 = fq; slider4 = sl; slider5 = mx; slider6 = 0;
+  slider7 = wt; slider8 = ch; slider9 = lf; slider10 = cl; );
+function mu_pu(fq, sl, mx, gt, hn) ( slider11 = 1; slider12 = fq; slider13 = sl; slider14 = mx; slider15 = 0;
+  slider16 = gt; slider17 = hn; );
+function load_preset(p) local(i) (
+  mu_pi(22, 3, 100, 0, 0, 0, 0); mu_pu(22, 1, 100, 0, -120); slider18 = 0; slider19 = 0;
+  p == 2 ? ( mu_pi(11, 1, 100, 0, 0, 0, 0); mu_pu(33, 0, 100, 0, -120); ) :
+  p == 3 ? ( mu_pi(22, 5, 100, 0, 0, 0, -6); mu_pu(19.25, 3, 100, 0, -120); slider18 = 9; ) :
+  p == 4 ? ( mu_pi(16.5, 3, 100, 0, 0, 0, 0); mu_pu(22, 3, 100, 1, -120); ) :
+  p == 5 ? ( mu_pi(33, 3, 100, 0, 0, 0, -3); mu_pu(16.5, 5, 100, 0, -120); slider18 = 10; ) :
+  p == 6 ? ( mu_pi(22, 2, 100, 30, 1, 30, 0); mu_pu(22, 1, 100, 0, -120); ) :
+  p == 7 ? ( mu_pi(33, 5, 100, 40, 0, 50, -9); mu_pu(22, 1, 100, 0, -120); slider18 = 9; ) :
+  p == 8 ? ( mu_pi(5.5, 1, 100, 0, 0, 0, 0); mu_pu(33, 5, 100, 1, -96); ) :
+  p == 9 ? ( mu_pi(33, 3, 100, 0, 0, 0, 0); slider6 = 1; ) :
+  p == 10 ? ( mu_pu(22, 3, 100, 0, -120); slider15 = 1; );
+  i = 2; loop(18, slider_automate(2 ^ (i - 1)); i += 1; );
+  pr_cur = p == 11 ? 1 : p;
+);
+
+function mu_clr() ( memset(MST, 0, 300); mu_er = mu_ex = 0; );
+function mu_srinit() (
+  mu_sr = srate;
+  mu_kc = 1 - exp(-16 / (0.03 * srate));
+  mu_kq = 1 - exp(-16 / (0.02 * srate));
+  mu_kw = 1 - exp(-1 / (0.02 * srate));
+  mu_ks = 1 - exp(-1 / (0.012 * srate));
+  mu_ko = 1 - exp(-1 / (0.03 * srate));
+  mu_kcl = 1 - exp(-1 / (0.04 * srate));
+  mu_kd = 1 - exp(-1 / (0.05 * srate));
+  mu_kba = 1 - exp(-16 / (0.03 * srate)); mu_kbr = 1 - exp(-16 / (0.3 * srate));
+  mu_kga = 1 - exp(-1 / (0.002 * srate)); mu_kgr = 1 - exp(-1 / (0.04 * srate));
+  mu_ghold = floor(0.3 * srate); mu_gth = 0.0000001;
+  mu_rel = exp(-1 / (0.25 * srate));
+  mu_kdc = 1 - exp(-2 * $pi * 0.5 / srate);
+  mu_coef(C_CL, tan($pi * 110 / srate), 1.4142135623730951);
+  mu_coef(C_H1, tan($pi * min(15000, 0.45 * srate) / srate), 1.8477590650225735);
+  mu_coef(C_H2, tan($pi * min(15000, 0.45 * srate) / srate), 0.7653668647301796);
+  mu_fis = 1 / (0.01 * srate);
+  ost_init(0);
+  mu_clr();
+);
+function mu_snapall() local(i) (
+  mu_lf = mu_lft; mu_lu = mu_lut; mu_lmt == 0 ? mu_lmt = log(110) / log(2); mu_lm = mu_lmt;
+  i = 0; loop(5, IW[i] = IWT[i]; i < 4 ? IK[i] = IKT[i] == 0 ? 1.4142135623730951 : IKT[i]; i += 1; );
+  i = 0; loop(8, UW[i] = UWT[i]; UK[i] = UKT[i] == 0 ? 1.4142135623730951 : UKT[i]; i += 1; );
+  mu_im = mu_imt; mu_li = mu_lit; mu_rw = mu_rwt; mu_ce = mu_cet; mu_co = mu_cot; mu_bm = mu_bmt;
+  mu_cw = mu_cwt; mu_ct = mu_ctt; mu_um = mu_umt; mu_ul = mu_ult; mu_dn = mu_dnt; mu_mw = mu_mwt; mu_og = mu_ogt;
+  mu_gw = 1; mu_bdb = 0;
+  mu_tick();
+);
+mu_srinit();
+mu_lmt = log(110) / log(2);
+mu_targets(); mu_snapall(); mu_fin = 1;
+by_setup(1);
+
+ui_thm = 5; ui_hw = 1;
+!ui_dflt ? ( ui_sz = 0; pr_cur = 1; );
+ui_dflt = 1;
+
+function prs_hash() local(i, h) ( h = 0; i = 1; loop(20, i != 20 ? h += slider(i) * (1 + i * 0.7071); i += 1; ); h; );
+function prs_same() local(h, r) ( h = prs_hash(); r = h == prs_h0; prs_h0 = h; r; );
+function prs_chk() local(k) (
+  prs_dirty > 0 ? (
+    k = prs_dirty; prs_dirty = 0; load_preset(k);
+    k <= 10 ? ( prs_sel = k; slider_automate(prs_sel); prs_cur_d = k; );
+    prs_last = prs_sel;
+  ) : prs_ok ? (
+    prs_sel = max(0, min(10, prs_sel | 0));
+    prs_hs = prs_same();  prs_sel != prs_last ? ( prs_last = prs_sel; prs_sel > 0 && prs_hs ? ( load_preset(prs_sel); prs_cur_d = prs_sel; ); );
+  ) : ( prs_last = prs_sel | 0; prs_ok = 1; );
+);
+prs_ok = 0; prs_dirty = 0;
+
+@slider
+(psw_view >= 0.5) != psw_last ? ( psw_last = psw_view >= 0.5; psw_all(psw_last); );
+prs_chk();
+mu_targets();
+
+@serialize
+file_var(0, ui_sz);
+file_var(0, pr_cur);
+file_avail(0) != 0 ? file_var(0, prs_last) : prs_last = prs_sel | 0; prs_ok = 1;
+
+@block
+prs_chk();
+srate != mu_sr ? ( mu_srinit(); mu_targets(); mu_snapall(); );
+mu_now = time_precise();
+mu_tp > 0 && mu_now - mu_tp > max(0.25, 4 * samplesblock / srate) && !(play_position > mu_gpp && play_position - mu_gpp < 4 * mu_gpd + 0.05) ? ( mu_clr(); mu_fin = 0; );
+mu_tp = mu_now; mu_gpp = play_position; mu_gpd = samplesblock / srate;
+mu_targets();
+ost_setup(0, 0.3, 120, 6000, -0.3, 0);
+pdc_delay = 0; pdc_bot_ch = 0; pdc_top_ch = 2;
+mu_i = 0; loop(300, MST[mu_i] = mu_tn(MST[mu_i]); mu_i += 1; );
+mu_ol_d = max(mu_ol_d, mu_ol); mu_or_d = max(mu_or_d, mu_or); mu_ol = mu_or = 0;
+mu_ip_d = max(mu_ip_d, mu_ip); mu_op_d = max(mu_op_d, mu_op); mu_ip = mu_op = 0;
+mu_dc_d = abs(mu_dc); mu_ue_d = mu_ue; mu_ga_d = mu_gw; mu_bdb_d = mu_bdb; mu_fu_d = mu_fu;
+
+@sample
+spl0 != spl0 ? spl0 = 0; spl1 != spl1 ? spl1 = 0;
+by_in();
+mu_xl = spl0; mu_xr = spl1;
+(mu_cn -= 1) <= 0 ? ( mu_cn = 16; mu_tick(); );
+mu_i = 0; loop(5, IW[mu_i] += mu_kw * (IWT[mu_i] - IW[mu_i]); mu_i += 1; );
+mu_i = 0; loop(8, UW[mu_i] += mu_kw * (UWT[mu_i] - UW[mu_i]); mu_i += 1; );
+mu_im += mu_ks * (mu_imt - mu_im); mu_li += mu_ks * (mu_lit - mu_li); mu_rw += mu_ks * (mu_rwt - mu_rw);
+mu_ce += mu_ks * (mu_cet - mu_ce); mu_co += mu_ks * (mu_cot - mu_co); mu_bm += mu_ks * (mu_bmt - mu_bm);
+mu_cw += mu_kcl * (mu_cwt - mu_cw); mu_ct += mu_ks * (mu_ctt - mu_ct); mu_um += mu_ks * (mu_umt - mu_um);
+mu_ul += mu_ks * (mu_ult - mu_ul); mu_dn += mu_ks * (mu_dnt - mu_dn); mu_mw += mu_ks * (mu_mwt - mu_mw);
+mu_og += mu_ko * (mu_ogt - mu_og);
+mu_m = 0.5 * (mu_xl + mu_xr);
+mu_dc += mu_kdc * (mu_m - mu_dc);
+mu_svf(mu_m, C_DT, MST + 260); mu_ue += mu_kd * (mu_hp * mu_hp - mu_ue);
+mu_gon ? ( mu_ue > mu_gth ? mu_gh = mu_ghold : mu_gh -= 1; mu_gt = mu_gh > 0; ) : mu_gt = 1;
+mu_gw += (mu_gt > mu_gw ? mu_kga : mu_kgr) * (mu_gt - mu_gw);
+mu_ers = mu_exs = 0;
+mu_yl = mu_inf(mu_xl, 0); mu_yr = mu_inf(mu_xr, 1);
+mu_er += mu_kd * (mu_ers - mu_er); mu_ex += mu_kd * (mu_exs - mu_ex);
+mu_cwt && mu_cw < 0.00001 ? ( memset(MST + 16, 0, 4); memset(MST + 48, 0, 4); memset(MST + 116, 0, 4); memset(MST + 148, 0, 4); );
+mu_cw > 0.00001 ? ( mu_yl = mu_clamp(mu_yl, 0); mu_yr = mu_clamp(mu_yr, 1); );
+mu_m = 0.5 * (mu_yl + mu_yr); mu_s = 0.5 * (mu_yl - mu_yr);
+mu_svf(mu_s, C_MO, MST + 250); mu_s += mu_mw * (mu_hp - mu_s);
+mu_yl = mu_m + mu_s; mu_yr = mu_m - mu_s;
+mu_yl = mu_ult(mu_yl, 0); mu_yr = mu_ult(mu_yr, 1);
+mu_dn > 0.0000000001 ? (
+  mu_svf(rand(1) - rand(1), C_D1, MST + 44); mu_svf(mu_hp, C_D2, MST + 46); mu_yl += mu_dw * mu_hp;
+  mu_svf(rand(1) - rand(1), C_D1, MST + 144); mu_svf(mu_hp, C_D2, MST + 146); mu_yr += mu_dw * mu_hp;
+);
+mu_op = max(mu_op, max(abs(mu_yl), abs(mu_yr))); mu_ip = max(mu_ip, max(abs(mu_xl), abs(mu_xr)));
+mu_yl *= mu_og; mu_yr *= mu_og;
+mu_lw = max(mu_li, mu_ul);
+mu_lw > 0.00001 ? (
+  mu_al = mu_li * RM[0]; mu_ar = mu_li * RM[1];
+  mu_ul > 0.00001 ? (
+    mu_ph += mu_fus; mu_ph >= 1 ? mu_ph -= 1; mu_car = 2 * cos(2 * $pi * mu_ph);
+    mu_svf(RM[2] * mu_car, C_H1, MST + 40); mu_svf(mu_lp, C_H2, MST + 42); mu_al += mu_ul * 4 * mu_lp;
+    mu_svf(RM[3] * mu_car, C_H1, MST + 140); mu_svf(mu_lp, C_H2, MST + 142); mu_ar += mu_ul * 4 * mu_lp;
+  );
+  mu_yl += mu_lw * (mu_al - mu_yl); mu_yr += mu_lw * (mu_ar - mu_yr);
+);
+mu_yl != mu_yl ? mu_yl = 0; mu_yr != mu_yr ? mu_yr = 0;
+mu_fin < 1 ? (
+  mu_fin = min(mu_fin + mu_fis, 1); mu_z = mu_fin * mu_fin * (3 - 2 * mu_fin);
+  mu_yl = mu_xl + mu_z * (mu_yl - mu_xl); mu_yr = mu_xr + mu_z * (mu_yr - mu_xr);
+);
+ost_out(mu_yl, mu_yr);
+spl0 = max(-4, min(4, ost_l));
+spl1 = max(-4, min(4, ost_r));
+by_out();
+mu_ol = max(mu_ol, abs(spl0)); mu_or = max(mu_or, abs(spl1));
+
+@gfx 900 355
+ui_begin(900, 355);
+v5_begin();
+MGP = 0x2A3046; MGW = 0x1A1E2C; MGH = 0x141722; MGI = 0xE8E2D0; MGI2 = 0xA3AAC0; MGA = 0xF0B44A; MGR = 0xC9B98E;
+CHP = 0xF2D06B; CLP = 0x2E3138; CGR = 0xCFCBBE;
+sc != mg_fsc ? (
+  mg_fsc = sc;
+  mg_kt = ui_fitfont(8, 16 * sc) / (16 * sc);
+  mg_f6 = ui_fitfont(6, 24 * sc);
+);
+function mg_ft(px) ( gfx_setfont(8, "Trebuchet MS", px * mg_kt * sc, 'b'); );
+function mg_fc(px) ( gfx_setfont(12, "Courier New", px * mg_kt * sc, 'b'); );
+function mg_tl(x, cy, s) local(tw, th) ( gfx_measurestr(s, tw, th); gfx_x = x * sc; gfx_y = cy * sc - th * 0.5; gfx_drawstr(s); );
+function mg_trr(x, cy, s) local(tw, th) ( gfx_measurestr(s, tw, th); gfx_x = x * sc - tw; gfx_y = cy * sc - th * 0.5; gfx_drawstr(s); );
+function mg_tw(s) local(tw, th) ( gfx_measurestr(s, tw, th); tw / sc; );
+
+function mg_bk(n, j) ( 2 * cos((2 * j + 1 + (n & 1)) * $pi / (2 * n)); );
+function mg_uord(i) ( i < 0.5 ? 2 : i < 1.5 ? 4 : i < 2.5 ? 6 : i < 3.5 ? 8 : i < 4.5 ? 12 : 16; );
+function mg_mof(i) ( i < 0.5 ? 0 : i < 9.5 ? 11 * (i + 1) : i < 10.5 ? 220 : 330; );
+function mg_fstr(f) local(v) (
+  f < 1000 ? ( f < 100 ? sprintf(#mgf, "%.1f Hz", f) : sprintf(#mgf, "%d Hz", floor(f + 0.5)); )
+           : ( v = f / 1000; v < 10 ? sprintf(#mgf, "%.2f kHz", v) : sprintf(#mgf, "%.1f kHz", v); );
+  #mgf;
+);
+
+function mg_grad(x, y, w, h, c1, c2) local(r1, g1, b1, r2, g2, b2, x0, y0, x1, y1) (
+  r1 = ((c1 >> 16) & 255) / 255; g1 = ((c1 >> 8) & 255) / 255; b1 = (c1 & 255) / 255;
+  r2 = ((c2 >> 16) & 255) / 255; g2 = ((c2 >> 8) & 255) / 255; b2 = (c2 & 255) / 255;
+  x0 = floor(x * sc + 0.5); y0 = floor(y * sc + 0.5); x1 = floor((x + w) * sc + 0.5); y1 = floor((y + h) * sc + 0.5);
+  x1 > x0 && y1 > y0 ? gfx_gradrect(x0, y0, x1 - x0, y1 - y0, r1, g1, b1, 1, 0, 0, 0, 0, (r2 - r1) / (y1 - y0), (g2 - g1) / (y1 - y0), (b2 - b1) / (y1 - y0), 0);
+);
+function mg_rivet(x, y) ( ui_cola(0, 0.35); v5_d(x + 1, y + 1.5, 4); ui_col(0x8A9198); v5_d(x, y, 4); ui_col(0xB8BEC4); v5_d(x - 0.8, y - 0.8, 2.4); );
+function mg_cham(x, y, w, h, d, f, face) (
+  ui_cola(0xFFFFFF, 0.14); v5_r(x, y + h, w + 1, 1); v5_r(x + w, y, 1, h);
+  ui_col(ui_mix(f, 0, 0.50)); v5_q(x, y, x + w, y, x + w - d, y + d, x + d, y + d);
+  ui_col(ui_mix(f, 0, 0.36)); v5_q(x, y, x + d, y + d, x + d, y + h - d, x, y + h);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.08)); v5_q(x + w, y, x + w, y + h, x + w - d, y + h - d, x + w - d, y + d);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.18)); v5_q(x, y + h, x + d, y + h - d, x + w - d, y + h - d, x + w, y + h);
+  ui_col(face); v5_r(x + d, y + d, w - 2 * d, h - 2 * d);
+);
+function mg_pocket(n, x, y, w, h, ttl, rc) local(tw) (
+  mg_cham(x, y, w, h, 3, MGP, ui_mix(MGP, 0, 0.14));
+  mg_cham(x + 8, y + 8, w - 16, h - 16, 3, ui_mix(MGP, 0, 0.10), MGW);
+  mg_ft(12); tw = mg_tw(ttl) + 40;
+  ui_col(0xBCC2D6); v5_rr(x + 12, y + 12, tw, 22, 2); ui_cola(0, 0.16); v5_r(x + 12, y + 33, tw, 1);
+  ui_cola(0xFFFFFF, 0.30); v5_r(x + 14, y + 12.5, tw - 4, 1);
+  ui_col(rc); v5_r(x + 12, y + 34, tw, 3);
+  ui_col(MGH); v5_rr(x + 17, y + 17, 20, 12, 1.5); ui_col(MGP); v5_rr(x + 18, y + 18, 18, 10, 1);
+  mg_ft(9); ui_col(MGI); sprintf(#mg_ns, "%02d", n); v5_t(x + 27, y + 23.5, #mg_ns);
+  mg_ft(12); ui_col(MGH); mg_tl(x + 43, y + 23.5, ttl);
+);
+function mg_ends(cx, cy, rd) local(t) (
+  ui_col(0x8E94A6); t = -0.75 * $pi; v5_d(cx + sin(t) * rd, cy - cos(t) * rd, 1.8); v5_d(cx - sin(t) * rd, cy - cos(t) * rd, 1.8);
+);
+function mg_cap(cx, cy, r, v, cap, ptr) local(a, i, t) (
+  a = -0.75 * $pi + v * 1.5 * $pi;
+  v5_shc(cx, cy, r);
+  ui_col(0x15171C); v5_d(cx, cy, r);
+  i = 0; loop(30, t = i / 30 * 2 * $pi; ui_col(0x323642); v5_ln(cx + sin(t) * r * 0.84, cy - cos(t) * r * 0.84, cx + sin(t) * r * 0.97, cy - cos(t) * r * 0.97, 1); i += 1; );
+  ui_col(ui_mix(cap, 0, 0.30)); v5_d(cx, cy, r * 0.74);
+  ui_col(cap); v5_d(cx, cy, r * 0.70);
+  v5_vig(cx, cy, r * 0.70);
+  ui_cola(0xFFFFFF, 0.45); v5_arc(cx, cy, r * 0.58, -1.9, -0.5, 1.2);
+  v5_pdot(cx, cy, a, r * 0.70, ptr);
+);
+function mg_val(idx, v) (
+  idx == 3 ? strcpy(#mg_vs, mg_fstr(v)) :
+  idx == 12 ? strcpy(#mg_vs, mg_fstr(v * 1000)) :
+  idx == 4 ? sprintf(#mg_vs, "%d dB / oct", (floor(v + 0.5) + 1) * 6) :
+  idx == 13 ? sprintf(#mg_vs, "%d dB / oct", mg_uord(floor(v + 0.5)) * 6) :
+  idx == 9 ? sprintf(#mg_vs, "%.0f %%  +%.1f dB", v, mu_bdb_d) :
+  idx == 10 ? ( v > -0.05 ? strcpy(#mg_vs, "OFF") : sprintf(#mg_vs, "%.1f dBFS", v) ) :
+  idx == 17 ? ( v < -119.9 ? strcpy(#mg_vs, "OFF") : sprintf(#mg_vs, "%.0f dBFS", v) ) :
+  idx == 19 ? sprintf(#mg_vs, "%+.1f dB", v) :
+  sprintf(#mg_vs, "%.0f %%", v);
+  #mg_vs;
+);
+function mg_dial(cx, cy, r, idx, lo, hi, def, lg, stp, cap, ptr, lbl) local(n, fs, ly) (
+  v5_step = stp;
+  n = v5_ctl(idx, lo, hi, def, lg, !mg_lock && v5_hitc(cx, cy, r + 9), 0, stp > 0 ? max(160, (hi - lo) / stp * 9) : 200);
+  mg_ends(cx, cy, r + 9);
+  mg_cap(cx, cy, r, n, cap, ptr);
+  fs = 14; ly = cy + r + 15 + fs * 0.55;
+  v5_act && !mg_lock ? ( ui_cola(0xFFFFFF, 0.10); v5_arc(cx, cy, r + 1.5, -$pi, $pi, 1);
+    mg_hon = 1; mg_hx = cx; mg_hy = ly; strcpy(#mg_hv, mg_val(idx, slider(idx))); )
+  : ( mg_ft(fs); ui_col(MGI); v5_t(cx, ly, lbl); );
+);
+function mg_lkey(x, y, w, h, idx, lg, rim, lo, hi, ink) local(on, k, fx, fy, fw, fh, j, t) (
+  on = v5_toggle(idx, v5_hit(x, y, w, h));
+  k = on ? 1.5 : 0;
+  v5_shr(x, y, w, h, 3);
+  ui_col(0x0B0C10); v5_rr(x, y, w, h, 3);
+  ui_col(0x151821); v5_rr(x + 1, y + 1, w - 2, h - 2, 3);
+  ui_col(0x20232D); v5_rr(x + 1, y + 1, w - 2, h - 3.5, 3);
+  fx = x + 2.5; fy = y + 1 + k; fw = w - 5; fh = h - 5 + k * 0.6;
+  on ? (
+    ui_cola(rim, 0.3); v5_rr(fx - 4, fy - 4, fw + 8, fh + 8, 5);
+    ui_col(rim); v5_rr(fx, fy, fw, fh, 2.5);
+    j = 0; loop(16, t = (j + 1) / 16; ui_col(ui_mix(lo, hi, t * t)); v5_rr(fx + 1.5 + j * 0.5, fy + 1.2 + j * 0.3, fw - 3 - j, fh - 2.4 - j * 0.6, 3); j += 1; );
+    ui_cola(0xFFFFFF, 0.35); v5_r(fx + 4, fy + 1, fw - 8, 1);
+  ) : (
+    ui_col(0x363A46); v5_rr(fx, fy, fw, fh, 2.5);
+    ui_cola(0xFFFFFF, 0.06); v5_r(fx + 1, fy + 0.5, fw - 2, fh * 0.5);
+    ui_cola(0, 0.07); v5_r(fx + 1, fy + fh * 0.5, fw - 2, fh * 0.5 - 0.5);
+    ui_cola(0xFFFFFF, 0.16); v5_r(fx + 1.5, fy, fw - 4, 1);
+  );
+  mg_ft(14); ui_col(on ? ink : 0xE6E2D8); v5_t(fx + fw / 2, fy + fh / 2 + 0.5, lg);
+  on;
+);
+function mg_amb(x, y, w, h, idx, lg) ( mg_lkey(x, y, w, h, idx, lg, 0xC88A16, 0xFFC860, 0xFFF0C8, 0x3A2408); );
+function mg_blu(x, y, w, h, idx, lg) ( mg_lkey(x, y, w, h, idx, lg, 0x3A86C8, 0x8EC6F0, 0xE6F4FF, 0x0A2236); );
+function mg_rbox(cx, y, w, h, s, lit) local(x) (
+  x = cx - w / 2;
+  ui_col(0x0A0B10); v5_rr(x - 2, y - 2, w + 4, h + 4, 3);
+  ui_col(lit ? 0xE9E3D2 : 0x8E8A80); v5_r(x, y, w, h);
+  ui_cola(0, 0.22); v5_r(x, y, w, 2); v5_r(x, y, 2, h);
+  mg_fc(15); ui_col(0x24211C); v5_t(cx, y + h / 2 + 0.5, s);
+);
+function mg_dbox(cx, y, w, h, s) local(x, hit) (
+  x = cx - w / 2;
+  hit = !mg_lock && v5_pr && v5_drag == 0 && v5_hit(x, y, w, h);
+  hit ? v5_drag = -1;
+  ui_col(0x07080C); v5_rr(x - 2, y - 2, w + 4, h + 4, 3);
+  ui_col(0x10131C); v5_r(x, y, w, h);
+  ui_cola(0, 0.4); v5_r(x, y, w, 2); v5_r(x, y, 2, h);
+  mg_ft(14); ui_col(0xF2D79A); v5_t(cx - 7, y + h / 2 + 0.5, s);
+  ui_col(MGI2); v5_q(x + w - 16, y + h / 2 - 2.5, x + w - 7, y + h / 2 - 2.5, x + w - 11.5, y + h / 2 + 3, x + w - 11.5, y + h / 2 + 3);
+  hit;
+);
+function mg_cap2(x, y, s) ( mg_ft(12); ui_col(MGI2); v5_t(x, y, s); );
+function mg_led(cx, cy, on, c) (
+  on ? ( ui_cola(c, 0.25); v5_d(cx, cy, 9); );
+  ui_col(0x050506); v5_d(cx, cy, 5.5);
+  ui_col(on ? c : ui_mix(c, 0x101218, 0.8)); v5_d(cx, cy, 4);
+  ui_cola(0xFFFFFF, on ? 0.6 : 0.12); v5_d(cx - 1.2, cy - 1.2, 1.2);
+);
+function mg_grey(x, y, w, h) ( ui_cola(MGW, 0.6); v5_r(x, y, w, h); );
+function mg_fall(v, p) ( p = p > 0.0000001 ? 20 * log10(p) : -90; p > v ? p : max(v - 0.6, -90); );
+function mg_bar(x, y, w, h, v, pk) local(n, i, sw, d, c, on) (
+  n = 20; sw = w / n; i = 0;
+  loop(n, d = -48 + (i + 0.5) / n * 48;
+    c = d < -30 ? 0x3A9CFF : d < -12 ? 0x3CE05A : d < -6 ? 0xFFC81E : d < -3 ? 0xFF8A1E : 0xFF3A2A;
+    on = v >= d || (pk > -48 && abs(pk - d) < 1.2);
+    ui_col(on ? c : ui_mix(c, 0x0A0B10, 0.82)); v5_rr(x + i * sw + 0.6, y, sw - 1.8, h, 1);
+    on ? ( ui_cola(0xFFFFFF, 0.25); v5_r(x + i * sw + 1.6, y + 1, sw - 3.8, 1); );
+    i += 1; );
+);
+function mg_arrkey(x, y, w, h, dir) local(cx, cy) (
+  v5_keycap(x, y, w, h, 0, 0x3A3E48, 0x4A4F5C, v5_cr, "", -1);
+  cx = x + w / 2; cy = y + h * 0.40; ui_col(v5_cr);
+  dir < 0 ? gfx_triangle((cx - 5.5) * sc, cy * sc, (cx + 3.5) * sc, (cy - 5.5) * sc, (cx + 3.5) * sc, (cy + 5.5) * sc)
+          : gfx_triangle((cx + 5.5) * sc, cy * sc, (cx - 3.5) * sc, (cy - 5.5) * sc, (cx - 3.5) * sc, (cy + 5.5) * sc);
+);
+function mg_glass(x, y, w, h) local(c0, c1, c2) (
+  ui_col(0x050606); v5_rr(x - 6, y - 6, w + 12, h + 12, 5);
+  ui_col(0x1A1C22); v5_rr(x - 3, y - 3, w + 6, h + 6, 3);
+  c0 = ui_mix(0x9EA49A, 0xC6CCBF, 0.44); c1 = 0xC6CCBF; c2 = ui_mix(0x9EA49A, 0xC6CCBF, 0.16);
+  mg_grad(x, y, w, h * 0.4, c0, c1); mg_grad(x, y + h * 0.4, w, h * 0.6, c1, c2);
+  ui_cola(0, 0.22); v5_r(x, y, w, 2); v5_r(x, y + 2, 2, h - 2);
+);
+function mg_preset(x, y, w, cur) local(n, sel, open, gx, i) (
+  n = 10; sel = 0; open = 0;
+  v5_pr && v5_drag == 0 && v5_hit(x, y, 36, 26) ? ( sel = cur <= 1 || cur > n ? n : cur - 1; v5_drag = -1; );
+  v5_pr && v5_drag == 0 && v5_hit(x + 40, y, 36, 26) ? ( sel = cur >= n || cur < 1 ? 1 : cur + 1; v5_drag = -1; );
+  mg_arrkey(x, y, 36, 26, -1); mg_arrkey(x + 40, y, 36, 26, 1);
+  gx = x + 86; mg_glass(gx, y + 2, w - 86, 22);
+  cur >= 1 && cur <= n ? pk_pitem(#mu_pm, cur, #mg_pl) : strcpy(#mg_pl, "--");
+  v5_lcdfit(#mg_pl, 16, w - 101, 12); ui_col(0x15180F); mg_tl(gx + 9, y + 13.5, #mg_pl);
+  v5_pr && v5_drag == 0 && v5_hit(gx, y + 2, w - 86, 22) ? ( open = 1; v5_drag = -1; );
+  open ? (
+    strcpy(#mg_pmm, ""); i = 1;
+    loop(n, i == cur ? strcat(#mg_pmm, "!"); strcat(#mg_pmm, pk_pitem(#mu_pm, i, #mg_pt)); strcat(#mg_pmm, "|"); i += 1; );
+    strcat(#mg_pmm, "|Reset all to defaults");
+    gfx_x = gx * sc; gfx_y = (y + 30) * sc; i = gfx_showmenu(#mg_pmm); i > 0 ? sel = i;
+  );
+  sel;
+);
+function mg_sml(x, y) local(i, cur, on) (
+  cur = ui_sz == 1 ? 0 : ui_sz == 2 ? 2 : 1;
+  ui_col(0x050505); v5_rr(x - 2, y - 2, 84, 22, 3);
+  i = 0; loop(4, on = i < 3 ? i == cur : ui_help_open;
+    v5_pr && v5_drag == 0 && v5_hit(x + i * 20, y, 20, 18) ? (
+      i == 0 ? ui_sz = 1 : i == 1 ? ui_sz = 0 : i == 2 ? ui_sz = 2 : ( ui_help_open = 1; ui_help_new = 1; );
+      v5_drag = -1; on = 1;
+    );
+    ui_col(on ? 0xF0A030 : 0x2A2D34); v5_r(x + i * 20 + (i > 0), y, 20 - (i > 0), 18);
+    on ? ( ui_cola(0xFFF0C8, 0.3); v5_r(x + i * 20 + 2, y + 2, 16, 14); );
+    mg_ft(11); ui_col(on ? 0x3A2408 : v5_cr); v5_t(x + i * 20 + 10, y + 9, i == 0 ? "S" : i == 1 ? "M" : i == 2 ? "L" : "?");
+    i += 1; );
+);
+
+function mg_cd(nr, ni, dr, di) local(d) ( d = dr * dr + di * di; mg_qr = (nr * dr + ni * di) / d; mg_qi = (ni * dr - nr * di) / d; );
+function mg_cm(br, bi) local(t) ( t = mg_ar * br - mg_ai * bi; mg_ai = mg_ar * bi + mg_ai * br; mg_ar = t; );
+function mg_resp(f) local(w, o, n, j, k, m, ir, ii, ur, ui, gk, tr, ti, lis) (
+  w = tan($pi * min(f, 0.4999 * srate) / srate);
+  ir = 1; ii = 0; ur = 1; ui = 0; lis = 0; tr = 0; ti = 0;
+  slider2 >= 0.5 ? (
+    o = w / tan($pi * slider3 / srate); n = floor(slider4 + 0.5) + 1;
+    mg_ar = 1; mg_ai = 0;
+    j = 0; loop(floor(n / 2), k = mg_bk(n, j); mg_cd(-o * o, 0, 1 - o * o, k * o); mg_cm(mg_qr, mg_qi); j += 1; );
+    n & 1 ? ( mg_cd(0, o, 1, o); mg_cm(mg_qr, mg_qi); );
+    mu_bdb_d > 0.05 ? (
+      o = w / tan($pi * min(1.6 * slider3, 0.45 * srate) / srate); gk = (10 ^ (mu_bdb_d / 20) - 1) * 1.25;
+      mg_cd(0, o, 1 - o * o, 1.25 * o); mg_cm(1 + gk * mg_qr, gk * mg_qi);
+    );
+    m = slider5 / 100; ir = 1 + m * (mg_ar - 1); ii = m * mg_ai;
+    slider6 >= 0.5 ? ( lis = 1; tr = 1 - ir; ti = -ii; );
+  );
+  slider11 >= 0.5 ? (
+    o = w / tan($pi * min(slider12 * 1000, 0.49 * srate) / srate); n = mg_uord(floor(slider13 + 0.5));
+    mg_ar = 1; mg_ai = 0;
+    j = 0; loop(n / 2, k = mg_bk(n, j); mg_cd(1, 0, 1 - o * o, k * o); mg_cm(mg_qr, mg_qi); j += 1; );
+    m = slider14 / 100; ur = 1 + m * (mg_ar - 1); ui = m * mg_ai;
+    slider15 >= 0.5 ? ( lis = 1; tr += 1 - ur; ti -= ui; );
+  );
+  lis ? ( mg_lis = 1; ) : ( tr = ir * ur - ii * ui; ti = ir * ui + ii * ur; );
+  m = sqrt(tr * tr + ti * ti);
+  m > 0.00001 ? 20 * log10(m) : -100;
+);
+
+mg_hon = 0; mg_lock = 0; gui_dirty = 1;
+ui_col(ui_mix(MGP, 0, 0.3)); gfx_rect(0, 0, gfx_w, gfx_h);
+mg_grad(0, 0, 900, 355, ui_mix(MGP, 0xFFFFFF, 0.22), ui_mix(MGP, 0, 0.22));
+ui_cola(0xFFFFFF, 0.18); v5_r(0, 0, 900, 1.5); v5_r(0, 0, 1.5, 355);
+ui_cola(0, 0.3); v5_r(0, 352, 900, 3); v5_r(897, 0, 3, 355);
+mg_rivet(8, 8); mg_rivet(892, 8); mg_rivet(8, 347); mg_rivet(892, 347);
+
+ui_col(MGH); v5_r(16, 16, 868, 38);
+v5_stripes(330, 16, 54, CHP, MGR, 0x8EC6F0);
+ui_col(0x050606); v5_r(16, 54, 868, 2);
+ui_col(0x050606); v5_d(44, 35, 17); ui_col(MGR); v5_d(44, 35, 15); ui_col(MGH); v5_d(44, 35, 13);
+mg_ft(10); ui_col(0xF4F6F8); ui_ctext(44 * sc, 35 * sc, "GFX");
+gfx_setfont(6, "Trebuchet MS", mg_f6, 'b'); ui_col(v5_cr); mg_tl(86, 34, "M-ULTRA");
+mg_ft(11); ui_col(MGI2); mg_tl(86 + 140, 29, "MASTERING");
+mg_tl(86 + 140, 41, "FILTER");
+
+mg_pocket(1, 16, 64, 300, 273, "HPF", CHP);
+mg_pocket(2, 324, 64, 252, 273, "OUTPUT", MGR);
+mg_pocket(3, 584, 64, 300, 273, "LPF", 0x8E94A6);
+
+mg_on = slider2 >= 0.5;
+mg_amb(256, 76, 48, 28, 2, "IN");
+mg_blu(176, 76, 74, 28, 6, "LISTEN");
+mg_lock = !mg_on;
+mg_dial(76, 146, 22, 3, 5, 110, 22, 1, 0, CHP, 0x2A2418, "FREQUENCY");
+mg_rbox(76, 202, 88, 22, mg_fstr(slider3), mg_on);
+mg_dial(172, 146, 22, 4, 0, 7, 3, 0, 1, CHP, 0x2A2418, "SLOPE");
+sprintf(#mg_ss, "%d dB", (floor(slider4 + 0.5) + 1) * 6); mg_rbox(172, 202, 88, 22, #mg_ss, mg_on);
+mg_cap2(262, 124, "HARMONICS");
+mg_v = floor(slider8 + 0.5);
+mg_dbox(262, 136, 84, 26, mg_v == 0 ? "EVEN" : mg_v == 1 ? "ODD" : "BOTH") ? (
+  gfx_x = 220 * sc; gfx_y = 164 * sc;
+  mg_k = gfx_showmenu(mg_v == 0 ? "!Even|Odd|Both" : mg_v == 1 ? "Even|!Odd|Both" : "Even|Odd|!Both");
+  mg_k > 0 ? ( slider8 = mg_k - 1; ui_auto(8); );
+);
+mg_dial(56, 270, 17, 5, 0, 100, 100, 0, 0, CGR, 0x1A1D22, "MIX");
+mg_dial(128, 270, 17, 7, 0, 100, 0, 0, 0, CGR, 0x1A1D22, "WEIGHT");
+mg_dial(200, 270, 17, 9, 0, 100, 0, 0, 0, CGR, 0x1A1D22, "LIFT");
+mg_dial(272, 270, 17, 10, -24, 0, 0, 0, 0, CGR, 0x1A1D22, "CLAMP");
+mg_lock = 0;
+!mg_on ? mg_grey(25, 108, 282, 220);
+
+mg_on = slider11 >= 0.5;
+mg_amb(824, 76, 48, 28, 11, "IN");
+mg_blu(744, 76, 74, 28, 15, "LISTEN");
+mg_lock = !mg_on;
+mg_dial(644, 146, 22, 12, 10, 44, 22, 1, 0, CLP, 0xE6E8EA, "FREQUENCY");
+mg_rbox(644, 202, 88, 22, mg_fstr(min(slider12 * 1000, 0.49 * srate)), mg_on);
+mg_dial(740, 146, 22, 13, 0, 5, 1, 0, 1, CLP, 0xE6E8EA, "SLOPE");
+sprintf(#mg_ss, "%d dB", mg_uord(floor(slider13 + 0.5)) * 6); mg_rbox(740, 202, 88, 22, #mg_ss, mg_on);
+mg_cap2(830, 124, "ABOVE LPF");
+mg_uv = mu_ue_d > 0.00000000000001 ? 10 * log10(mu_ue_d) : -140;
+mg_rbox(830, 137, 84, 24, mg_uv < -119 ? "< -120" : sprintf(#mgt, "%.0f dB", mg_uv), mg_on);
+mg_dial(624, 270, 17, 14, 0, 100, 100, 0, 0, CGR, 0x1A1D22, "MIX");
+mg_dial(696, 270, 17, 17, -120, -60, -120, 0, 0, CGR, 0x1A1D22, "HF NOISE");
+mg_amb(764, 250, 72, 30, 16, "GATE");
+mg_g = slider16 >= 0.5 && mg_on;
+mg_led(764, 303, mg_g && mu_ga_d > 0.5, 0x3CE05A);
+mg_ft(12); ui_col(mg_g ? MGI : MGI2); mg_tl(774, 303, !mg_g ? "ALWAYS ON" : mu_ga_d > 0.5 ? "FILTERING" : "RESTING");
+mg_lock = 0;
+!mg_on ? mg_grey(593, 108, 282, 220);
+
+ui_col(0x07080C); v5_rr(340, 104, 220, 86, 3); ui_col(0x0E111A); v5_r(342, 106, 216, 82);
+ui_cola(0, 0.35); v5_r(342, 106, 216, 2); v5_r(342, 106, 2, 82);
+mg_x0 = 346; mg_x1 = 554; mg_fmax = min(0.5 * srate, 96000);
+function mg_fx(f) ( mg_x0 + log(f / 5) / log(mg_fmax / 5) * (mg_x1 - mg_x0); );
+function mg_dy(d) ( 124 + (6 - min(max(d, -42), 6)) / 48 * 50; );
+mg_d = 0; loop(4, ui_cola(0xFFFFFF, mg_d == 0 ? 0.16 : 0.06); v5_r(mg_x0, mg_dy(-mg_d * 12), mg_x1 - mg_x0, 1); mg_d += 1; );
+mg_ft(10); mg_i = 0;
+loop(4,
+  mg_f = mg_i == 0 ? 20 : mg_i == 1 ? 200 : mg_i == 2 ? 2000 : 20000;
+  mg_f < mg_fmax * 0.98 ? (
+    ui_cola(0xFFFFFF, 0.06); v5_r(mg_fx(mg_f), 112, 1, 64);
+    ui_col(MGI2); v5_t(mg_fx(mg_f), 182, mg_f < 1000 ? sprintf(#mgt, "%d", mg_f) : sprintf(#mgt, "%dk", mg_f / 1000));
+  );
+  mg_i += 1;
+);
+mg_mf = mg_mof(floor(slider18 + 0.5));
+mg_mf > 0 ? ( ui_cola(0xC08850, 0.18); v5_r(mg_x0, 112, mg_fx(mg_mf) - mg_x0, 64); ui_cola(0xC08850, 0.9); v5_r(mg_fx(mg_mf), 112, 1, 64); );
+mg_lis = 0; mg_px = 0; mg_i = 0;
+loop(121,
+  mg_xx = mg_x0 + mg_i / 120 * (mg_x1 - mg_x0);
+  mg_f = 5 * (mg_fmax / 5) ^ (mg_i / 120);
+  mg_yy = mg_dy(mg_resp(mg_f));
+  mg_i > 0 ? (
+    mg_yy < 172 ? ( ui_cola(0xF5D27A, 0.10); v5_r(mg_px, max(mg_yy, mg_py), mg_xx - mg_px + 0.2, 172 - max(mg_yy, mg_py)); );
+    ui_col(mg_lis ? 0x8EC6F0 : 0xF5D27A); v5_ln(mg_px, mg_py, mg_xx, mg_yy, 1.8);
+  );
+  mg_px = mg_xx; mg_py = mg_yy; mg_i += 1;
+);
+mg_dcv = mu_dc_d > 0.0000001 ? 20 * log10(mu_dc_d) : -140;
+mg_ft(10); ui_col(MGI2); mg_trr(552, 120, mg_dcv < -119 ? "DC < -120 dB" : sprintf(#mgt, "DC %.0f dB", mg_dcv));
+mg_lis ? ( ui_col(0x8EC6F0); mg_tl(350, 120, "LISTEN"); );
+
+!mg_mi ? ( mg_ml = mg_mr = mg_pl = mg_pr = -90; mg_mi = 1; mg_wt = time_precise(); );
+mg_ml = mg_fall(mg_ml, mu_ol_d); mg_mr = mg_fall(mg_mr, mu_or_d); mu_ol_d = mu_or_d = 0;
+mg_ml > mg_pl ? ( mg_pl = mg_ml; mg_tpl = time_precise(); ) : time_precise() - mg_tpl > 1.2 ? mg_pl = max(mg_pl - 0.6, -90);
+mg_mr > mg_pr ? ( mg_pr = mg_mr; mg_tpr = time_precise(); ) : time_precise() - mg_tpr > 1.2 ? mg_pr = max(mg_pr - 0.6, -90);
+v5_pr && v5_drag == 0 && v5_hit(340, 196, 220, 28) ? ( mg_pl = mg_ml; mg_pr = mg_mr; v5_drag = -1; );
+ui_col(0x07080C); v5_rr(340, 196, 220, 28, 3);
+mg_bar(358, 200, 198, 8, mg_ml, mg_pl); mg_bar(358, 212, 198, 8, mg_mr, mg_pr);
+mg_ft(10); ui_col(0xE8E3D6); v5_t(349, 204, "L"); v5_t(349, 216, "R");
+
+mg_cap2(396, 240, "MONO BASS");
+mg_dbox(396, 252, 104, 26, mg_mf > 0 ? mg_fstr(mg_mf) : "OFF") ? (
+  strcpy(#mg_mm, ""); mg_i = 0;
+  loop(12, mg_i == floor(slider18 + 0.5) ? strcat(#mg_mm, "!"); strcat(#mg_mm, mg_i == 0 ? "Off" : mg_fstr(mg_mof(mg_i))); mg_i < 11 ? strcat(#mg_mm, "|"); mg_i += 1; );
+  gfx_x = 344 * sc; gfx_y = 280 * sc; mg_k = gfx_showmenu(#mg_mm); mg_k > 0 ? ( slider18 = mg_k - 1; ui_auto(18); );
+);
+mg_wi = max(mg_wi, mu_ip_d); mg_wo = max(mg_wo, mu_op_d); mu_ip_d = mu_op_d = 0;
+time_precise() - mg_wt > 2 ? (
+  mg_sv = mg_wi > 0.001 && mg_wo > 0.0000001 ? 20 * log10(mg_wi / mg_wo) : -999;
+  mg_wi = mg_wo = 0; mg_wt = time_precise();
+);
+mg_cap2(396, 290, "PEAK SAVED");
+mg_rbox(396, 301, 104, 24, mg_sv < -900 ? "--" : abs(mg_sv) < 0.05 ? "0.0 dB" : sprintf(#mgt, "%+.1f dB", mg_sv), mg_sv > -900);
+mg_dial(508, 268, 22, 19, -12, 12, 0, 0, 0, CGR, 0x1A1D22, "LEVEL");
+
+prs_cur_d > 0 ? ( pr_cur = prs_cur_d; prs_cur_d = 0; );
+mg_k = mg_preset(443, 22, 256, pr_cur);
+mg_k > 0 ? ( prs_dirty = mg_k; pr_cur = mg_k == 11 ? 1 : mg_k; );
+by_keywh(711, 21, 80, 30, 1, 18);
+mg_sml(800, 27);
+
+mg_hon ? (
+  mg_ft(14); mg_hw = mg_tw(#mg_hv);
+  ui_cola(MGH, 0.92); v5_rr(mg_hx - mg_hw / 2 - 5, mg_hy - 8.7, mg_hw + 10, 17.4, 3);
+  ui_col(MGA); v5_t(mg_hx, mg_hy, #mg_hv);
+);
+mouse_wheel = 0;
+pk_end();
+ui_help_xh = 70; ui_name_keys(); ui_help();
+ui_help_open ? ( mouse_x = ui_mx; mouse_y = ui_my; psw_gt = psw_row(ui_help_cx + ui_help_cw * 0.5, ui_help_cy + 112 * ui_help_s, ui_help_s, 16, ui_help_clk, psw_view >= 0.5); psw_gt >= 0 ? ( psw_view = psw_gt; psw_allg(psw_gt); slider_automate(psw_view); ); );
+prev_down = mdown; mouse_wheel = 0;
