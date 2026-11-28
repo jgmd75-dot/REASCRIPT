@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Usage: python3 tools/build-index.py PATH/TO/GFX-II|LAB|GFX-V4 [--lab|--v4] [--site PATH/TO/WEBSITE] --message MESSAGE"""
+"""Usage: python3 tools/build-index.py PATH/TO/GFX-II|LAB|GFX-V4|LAB/V5 [--lab|--v4|--v5] [--site PATH/TO/WEBSITE] --message MESSAGE"""
 import hashlib, json, os, re, shutil, subprocess, sys, datetime
 from xml.sax.saxutils import escape, quoteattr
 from urllib.parse import quote
@@ -10,6 +10,7 @@ REPO = 'jgmd75-dot/REASCRIPT'
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAB = '--lab' in sys.argv
 V4 = '--v4' in sys.argv
+V5 = '--v5' in sys.argv
 WEBSITE = 'https://www.gardenfx.uk/'
 
 
@@ -76,6 +77,28 @@ def parts(src, tracked):
                  'The same list is at V4/index.xml, the fixed V4 link: add only one of the two. Earlier versions are in '
                  'the separate GFX V3, GFX V2 and GFX V1 repositories. gardenfx.uk/v4',
                  ['V4/', ''])]
+    if V5:
+        m = load_site('build-v5')
+        fold = {f: g for g, items in m.groups() for _, _, f in items}
+        units = [f for f in units if f.startswith('gfx-v5-')]
+        incs = [f for f in incs if f.startswith('gfx-v5-')]
+        lost = [f for f in units if f not in fold]
+        if lost:
+            sys.exit(f'Not on the website\'s V5 page: {", ".join(lost)}')
+        sysname = 'GFX V5 system files'
+        pk = {f: effect_pkg(os.path.join(src, f), f, f'Effects/{fold[f]}/{f}', 'V5', sysname) for f in units}
+        for p in pk.values():
+            p['about'] += ' Needs REAPER 6.74 or newer.'
+        pk[sysname] = dict(
+            type='effect', category='V5', desc=f'{sysname} (install this first: every GFX V5 plug-in needs them)',
+            about='The shared engine and panel files (.jsfx-inc) that every GFX V5 plug-in imports. Install once.',
+            files=[(os.path.join(src, f), f'Effects/{m.SYS_DIR}/{f}', False) for f in incs])
+        return [('V5/', 'GFX V5', 'V5', pk, sysname,
+                 'GFX V5: the V4 range and the Lab in one collection, free JSFX plug-ins for REAPER by JGWizrad. '
+                 'Install "GFX V5 system files" first, then any plug-ins you like (or Install all packages). Needs '
+                 'REAPER 6.74 or newer. It sits beside GFX V4 (index.xml) and the earlier versions without touching '
+                 'them. gardenfx.uk/v5',
+                 ['V5/'])]
     if LAB:
         m = load_site('build-lab-zip')
         fold = {f: g for g, items in m.groups() for _, _, f in items}
