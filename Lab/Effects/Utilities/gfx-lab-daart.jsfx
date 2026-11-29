@@ -1,0 +1,677 @@
+desc:Daart [stereo doubler] (GFX Lab)
+//tags: haas doubler double tracking adt stereo width utility daart
+//author: GardenFX
+// by JGWizrad / Garden FX (GFX)
+// Requires gfx-lab-drift, gfx-lab-input, gfx-lab-output, gfx-lab-os, gfx-lab-ui, gfx-lab-panel, gfx-lab-bypass, gfx-lab-power, gfx-lab-sliders, gfx-lab-v5-parts, gfx-lab-v5-palette (.jsfx-inc) in the same folder.
+
+slider28:psw_view=0<0,1,1{Panel only,Show all}>-Parameter sliders
+slider1:1<0,2,1{L/R,LCR,Spread}>-Mode
+slider2:12<1,40,0.1>-Delay (ms)
+slider3:0<0,4,1{x2,x3,x4,x5,x6}>-Right multiplier
+slider4:0<0,1,1{Off,On}>-Swap sides
+slider5:0<-24,6,0.1>-Doubled level (dB)
+slider6:150<20,1000,1>-Low cut (Hz)
+slider7:100<0,100,1>-Width (%)
+slider8:0.5<0,5,0.01>-Time drift (ms)
+slider9:15<0,100,1>-Pan drift (%)
+slider10:0.5<0,6,0.1>-Level drift (dB)
+slider11:0.25<0.02,2,0.01>-Drift speed (Hz)
+slider12:0<0,1,1{Mono sum,Stereo}>-Input
+slider13:0<-24,12,0.1>-Output (dB)
+slider14:0<0,1,1{Off,On}>-Mono check
+slider15:1<0,1,1{Off,On}>-Dry
+slider16:0<-24,12,0.1>-Input trim (dB)
+slider17:1<0,1,1{Off,On}>-Input guard
+slider18:0<-50,50,0.1>-Detune left (cents)
+slider19:0<-50,50,0.1>-Detune right (cents)
+slider21:0<0,1,1{Off,On}>-Bypass
+slider22:100<0,100,1>-Mix (%)
+slider23:0<0,100,1>-Fizz (%)
+slider24:0<0,6,1{Off,44 Hz,66 Hz,88 Hz,110 Hz,220 Hz,330 Hz}>-Mono bass
+slider26:0<0,2,1{1x,2x,4x}>-Oversampling
+slider27:prs_sel=0<0,12,1{No preset,Init,Short,Med,Long,Classic Haas,Wide Spread,Super Wobble,Vintage ADT,Mono Safe,Air Double,Club Spread,Half Blend}>-Preset
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+import gfx-lab-drift.jsfx-inc
+import gfx-lab-input.jsfx-inc
+import gfx-lab-output.jsfx-inc
+import gfx-lab-os.jsfx-inc
+import gfx-lab-ui.jsfx-inc
+import gfx-lab-panel.jsfx-inc
+import gfx-lab-bypass.jsfx-inc
+import gfx-lab-power.jsfx-inc
+import gfx-lab-sliders.jsfx-inc
+import gfx-lab-v5-parts.jsfx-inc
+import gfx-lab-v5-palette.jsfx-inc
+
+@init
+function psw_all(v) ( slider_show(134217727, v); );
+function psw_allg(v) ( slider_show(134217727, v); );
+#ui_man = "gfx-lab-daart";
+ext_noinit = 1;
+
+function hp_proc(x) instance(z1, z2) local(y) (
+  y = hb0 * x + z1;
+  z1 = hb1 * x - ha1 * y + z2;
+  z2 = hb2 * x - ha2 * y;
+  y;
+);
+
+function dread(buf, d) local(rp, i, f, xm1, x0, x1, x2) (
+  rp = wp - d;
+  rp < 0 ? rp += bufsize;
+  i = floor(rp); f = rp - i;
+  xm1 = buf[(i + bufsize - 1) & mask];
+  x0  = buf[i & mask];
+  x1  = buf[(i + 1) & mask];
+  x2  = buf[(i + 2) & mask];
+  ((((0.5 * (x2 - xm1) + 1.5 * (x0 - x1)) * f
+     + (xm1 - 2.5 * x0 + 2 * x1 - 0.5 * x2)) * f
+     + 0.5 * (x1 - xm1)) * f + x0);
+);
+
+function pshift(buf, d0, rt, on) instance(ph, amt) local(ws, p2, y, w) (
+  amt += ((on ? 1 : 0) - amt) * psm;
+  amt < 0.0001 ? ( ph = 0; dread(buf, d0); ) : (
+    ws = 0.03 * srate;
+    ph += rt / ws; ph -= floor(ph);
+    p2 = ph + 0.5; p2 -= floor(p2);
+    w = sin($pi * ph); w *= w;
+    y = w * dread(buf, d0 + ph * ws) + (1 - w) * dread(buf, d0 + p2 * ws);
+    amt > 0.9999 ? y : amt * y + (1 - amt) * dread(buf, d0);
+  );
+);
+
+COEF = 300000; C_F1 = COEF; C_F2 = COEF + 5; C_F3 = COEF + 10; C_F4 = COEF + 15; C_M1 = COEF + 20;
+CLB = 300100;
+function hz_tcf(ms, fs) ( 1 - exp(-1 / (max(ms, 0.005) * 0.001 * fs)); );
+function hz_bqc(c, t, f, gdb, q, fs) local(Ag, w, cw, sw, al, a0, sa) (
+  Ag = exp(gdb * 0.057564627324851); w = 2 * $pi * min(max(f, 5), fs * 0.45) / fs; cw = cos(w); sw = sin(w); al = sw / (2 * q);
+  t == 0 ? (
+    a0 = 1 + al / Ag;
+    c[0] = (1 + al * Ag) / a0; c[1] = -2 * cw / a0; c[2] = (1 - al * Ag) / a0; c[3] = -2 * cw / a0; c[4] = (1 - al / Ag) / a0;
+  ) : t == 2 ? (
+    sa = 2 * sqrt(Ag) * sw * 0.5 * sqrt(2); a0 = (Ag + 1) - (Ag - 1) * cw + sa;
+    c[0] = Ag * ((Ag + 1) + (Ag - 1) * cw + sa) / a0; c[1] = -2 * Ag * ((Ag - 1) + (Ag + 1) * cw) / a0; c[2] = Ag * ((Ag + 1) + (Ag - 1) * cw - sa) / a0;
+    c[3] = 2 * ((Ag - 1) - (Ag + 1) * cw) / a0; c[4] = ((Ag + 1) - (Ag - 1) * cw - sa) / a0;
+  ) : (
+    a0 = 1 + al; c[0] = (1 + cw) * 0.5 / a0; c[1] = -(1 + cw) / a0; c[2] = c[0]; c[3] = -2 * cw / a0; c[4] = (1 - al) / a0;
+  );
+);
+function hz_bq(x, c) instance(z1, z2) local(y) ( y = c[0] * x + z1; z1 = c[1] * x - c[3] * y + z2; z2 = c[2] * x - c[4] * y; y; );
+function hz_bqz() instance(z1, z2) ( z1 = z2 = 0; );
+function hz_th(x) local(e) ( x = max(-15, min(15, x)); e = exp(2 * x); (e - 1) / (e + 1); );
+function hz_fizz() local(h0, h1, ha, nn, u0, u1, e0, e1, ea, pk, g) (
+  h0 = zA1.hz_bq(hz_l, C_F1); h1 = zA2.hz_bq(hz_r, C_F1);
+  ha = max(abs(h0), abs(h1)); hz_fzh += (ha - hz_fzh) * (ha > hz_fzh ? hz_fza : hz_fzr);
+  pk = max(abs(hz_l), abs(hz_r)); hz_fzp += (pk - hz_fzp) * hz_fzw;
+  nn = 1 / (max(hz_fzh, 0.25 * hz_fzp) + 0.00001);
+  u0 = h0 * nn; u1 = h1 * nn;
+  e0 = (hz_th(2 * u0) / 2 - u0 + 0.4 * u0 * u0) * hz_fzh;
+  e1 = (hz_th(2 * u1) / 2 - u1 + 0.4 * u1 * u1) * hz_fzh;
+  e0 = zD1.hz_bq(zC1.hz_bq(zB1.hz_bq(e0, C_F2), C_F3), C_F4);
+  e1 = zD2.hz_bq(zC2.hz_bq(zB2.hz_bq(e1, C_F2), C_F3), C_F4);
+  ea = max(abs(e0), abs(e1)); hz_fze += (ea - hz_fze) * (ea > hz_fze ? hz_fza : hz_fzr);
+  g = hz_fzo * max(0.25, min(1, 0.05 * hz_fzp / (hz_fze + 0.000001)));
+  hz_l += g * e0; hz_r += g * e1;
+);
+function hz_run(l, r) ( hz_l = l; hz_r = r; hz_fzo > 0.0001 ? hz_fizz(); );
+function hz_fclr() (
+  zA1.hz_bqz(); zA2.hz_bqz(); zB1.hz_bqz(); zB2.hz_bqz(); zC1.hz_bqz(); zC2.hz_bqz(); zD1.hz_bqz(); zD2.hz_bqz();
+  hz_fzh = hz_fzp = hz_fze = 0;
+);
+function hz_coef() local(fs) (
+  fs = srate * os_f;
+  hz_bqc(C_F1, 4, 3500, 0, 0.7071, fs); hz_bqc(C_F2, 4, 5500, 0, 0.7071, fs); hz_bqc(C_F3, 0, 8000, 4, 0.7, fs); hz_bqc(C_F4, 2, 12000, -6, 0.7, fs);
+  hz_fza = hz_tcf(3, fs); hz_fzr = hz_tcf(120, fs); hz_fzw = hz_tcf(60, fs);
+);
+function hz_mbf(i) ( i == 1 ? 44 : i == 2 ? 66 : i == 3 ? 88 : i == 4 ? 110 : i == 5 ? 220 : 330; );
+
+function update() local(w0, cw, al, q0) (
+  mode = slider1;
+  base = slider2;
+  rmult = slider3 + 2;
+  sideA = slider4 ? 1 : -1;
+  sideB = -sideA;
+  dbl_t = 10 ^ (slider5 / 20);
+  slider6 != lastHP ? (
+    lastHP = slider6;
+    w0 = 2 * $pi * min(slider6, srate * 0.45) / srate;
+    cw = cos(w0); al = sin(w0) / (2 * 0.70710678);
+    q0 = 1 + al;
+    hb0 = (1 + cw) * 0.5 / q0; hb1 = -(1 + cw) / q0; hb2 = hb0;
+    ha1 = -2 * cw / q0; ha2 = (1 - al) / q0;
+  );
+  wid_t = slider7 / 100;
+  drift_macro(50);
+  tdrift = slider8 * dm_a;
+  pdrift = min(slider9 / 100 * dm_a, 1);
+  ldrift = slider10 * dm_a;
+  dspeed = slider11 * dm_s;
+  inmode = slider12;
+  out_t = 10 ^ (slider13 / 20);
+  monochk = slider14;
+  dryon = slider15;
+  in_setup(slider16, slider17);
+  cA = sideA < 0 ? slider18 : slider19; cB = sideA < 0 ? slider19 : slider18;
+  rtA = 1 - 2 ^ (cA / 1200); rtB = 1 - 2 ^ (cB / 1200);
+  onA = abs(cA) >= 0.05; onB = abs(cB) >= 0.05;
+  mode == 0 ? ( dA_t = 0; dB_t = base; ) : ( dA_t = base; dB_t = base * rmult; );
+  hd_key = slider1 + slider3 * 4 + slider4 * 32 + slider12 * 64;
+  mix_t = min(max(slider22, 0), 100) / 100;
+  fz_t = 0.45 * min(max(slider23, 0), 100) / 100;
+  mb_i = min(max(slider24 | 0, 0), 6); mb_ont = mb_i > 0; mb_i > 0 ? mb_ft = hz_mbf(mb_i);
+);
+function setp(m, d, x, lv, lc, w, td, pd, ld, sp) (
+  slider22 = 100; slider23 = 0; slider24 = 0;
+  slider1 = m; slider2 = d; slider3 = x; slider5 = lv; slider6 = lc;
+  slider7 = w; slider8 = td; slider9 = pd; slider10 = ld; slider11 = sp;
+);
+function load_preset(p) (
+  p == 1 ? (
+    setp(1, 12, 0, 0, 150, 100, 0.5, 15, 0.5, 0.25);
+    slider4 = 0; slider12 = 0; slider13 = 0; slider14 = 0; slider15 = 1;
+    slider16 = 0; slider17 = 1; slider18 = 0; slider19 = 0;
+  ) :
+  p == 2 ? setp(1,  6, 0, -3, 150, 100, 0.2,  5, 0.3, 0.2 ) :
+  p == 3 ? setp(1, 12, 0,  0, 150, 100, 0.5, 15, 0.5, 0.25) :
+  p == 4 ? setp(1, 20, 0, -4, 200, 100, 0.8, 15, 0.5, 0.2 ) :
+  p == 5 ? setp(0, 18, 0,  0, 120, 100, 0,    0, 0,   0.25) :
+  p == 6 ? setp(2, 12, 0,  0, 100, 100, 0.6, 20, 0.5, 0.3 ) :
+  p == 7 ? setp(2, 12, 1,  0, 120, 100, 4,   60, 3,   1.5 ) :
+  p == 8 ? setp(0, 22, 0, -1,  80,  70, 2.5,  0, 1,   0.7 ) :
+  p == 9 ? setp(1,  8, 1, -6, 300,  70, 0.3, 10, 0.3, 0.2 ) :
+  p == 10 ? ( setp(1, 14, 0, -2, 150, 100, 0.5, 15, 0.5, 0.25); slider23 = 45; ) :
+  p == 11 ? ( setp(2, 12, 0,  0, 120, 100, 0.6, 20, 0.5, 0.3 ); slider24 = 4; ) :
+  p == 12 ? ( setp(1, 16, 0,  0, 150, 100, 0.5, 15, 0.5, 0.25); slider22 = 50; );
+  slider_automate(67108863);
+);
+function hd_clear() (
+  memset(0, 0, bufsize * 2);
+  hpA.z1 = 0; hpA.z2 = 0; hpB.z1 = 0; hpB.z2 = 0;
+  hz_fclr(); mb1.hz_bqz(); mb2.hz_bqz(); memset(CLB, 0, 128);
+  hzuL.os_clr(); hzuR.os_clr(); hzdL.os_clr(); hzdR.os_clr();
+  ostL.ost_ch_init(); ostR.ost_ch_init();
+);
+bufsize = 131072; mask = bufsize - 1;
+bufA = 0; bufB = bufsize;
+memset(0, 0, bufsize * 2);
+wp = 0;
+msr = srate / 1000;
+sm = 1 - exp(-1 / (0.03 * srate));
+psm = 1 - exp(-1 / (0.02 * srate));
+hd_dkr = 1 / (0.012 * srate); hd_dk = 1; hd_dst = 0;
+hd_fis = 1 / (0.01 * srate); hd_fi = 1; hd_n = 1000000000; hd_nr = 1 / (0.01 * srate);
+tdA.drift_init(0.8 + rand(1) * 0.5); tdB.drift_init(0.8 + rand(1) * 0.5);
+pdA.drift_init(0.8 + rand(1) * 0.5); pdB.drift_init(0.8 + rand(1) * 0.5);
+ldA.drift_init(0.8 + rand(1) * 0.5); ldB.drift_init(0.8 + rand(1) * 0.5);
+hpA.z1 = 0; hpA.z2 = 0; hpB.z1 = 0; hpB.z2 = 0;
+in_init();
+pwr_init(); pwr_wu_loss = 0.4; pwr_wu_drv = 0.6; pwr_wu_lp = 12000; pwr_bloom = 0;
+ui_thm = 5; ui_hw = 1;
+!ui_dflt ? ( ui_sz = 0; pr_cur = 1; );
+lastHP = -1;
+mb_ft = 110;
+update();
+hd_kon = hd_key;
+dA_s = dA_t * msr; dB_s = dB_t * msr;
+dbl_s = dbl_t; out_s = out_t; wid_s = wid_t; dry_s = dryon;
+os_design();
+os_f = os_tf = os_f2n(slider26); os_base = 0;
+hz_coef(); hz_fclr();
+mb_ft = 110; mb_fc = 110; mb_g = mb_ont; mix_s = mix_t; hz_fzo = fz_t; mono_s = monochk;
+hz_bqc(C_M1, 4, mb_fc, 0, 0.7071, srate);
+hd_ck = 1 - exp(-32 / (0.03 * srate));
+ost_init(0); ostL.ost_ch_init(); ostR.ost_ch_init();
+os_gsetup();
+pdc_bot_ch = 0; pdc_top_ch = 2; pdc_delay = os_lat(os_f);
+by_setup(21);
+ui_dflt = 1;
+
+function prs_hash() local(i, h) ( h = 0; i = 1; loop(26, h += slider(i) * (1 + i * 0.7071); i += 1; ); h; );
+function prs_same() local(h, r) ( h = prs_hash(); r = h == prs_h0; prs_h0 = h; r; );
+function prs_chk() local(k) (
+  prs_dirty > 0 ? (
+    k = prs_dirty; prs_dirty = 0; load_preset(k); hd_dst = 1;
+    k <= 12 ? ( prs_sel = k; slider_automate(prs_sel); prs_cur_d = k; );
+    prs_last = prs_sel;
+  ) : prs_ok ? (
+    prs_sel = max(0, min(12, prs_sel | 0));
+    prs_hs = prs_same();  prs_sel != prs_last ? ( prs_last = prs_sel; prs_sel > 0 && prs_hs ? ( load_preset(prs_sel); hd_dst = 1; prs_cur_d = prs_sel; ); );
+  ) : ( prs_last = prs_sel | 0; prs_ok = 1; );
+);
+function hd_chk() (
+  hd_dst == 0 ? (
+    hd_k2 = slider1 + slider3 * 4 + slider4 * 32 + slider12 * 64;
+    hd_k2 != hd_kon ? hd_dst = 1 : update();
+  );
+);
+prs_ok = 0; prs_dirty = 0;
+
+@slider
+(psw_view >= 0.5) != psw_last ? ( psw_last = psw_view >= 0.5; psw_all(psw_last); );
+prs_chk();
+hd_chk();
+os_snap(slider(26));
+
+@serialize
+file_var(0, ui_sz);
+file_var(0, pr_cur);
+file_avail(0) != 0 ? file_var(0, prs_last) : prs_last = prs_sel | 0; prs_ok = 1;
+pwr_ser();
+
+@block
+prs_chk();
+hd_now = time_precise();
+hd_tp > 0 && hd_now - hd_tp > max(0.25, 4 * samplesblock / srate) && !(play_position > hd_gpp && play_position - hd_gpp < 4 * hd_gpd + 0.05) ? ( hd_clear(); hd_fi = 0; hd_n = 0; );
+hd_tp = hd_now; hd_gpp = play_position; hd_gpd = samplesblock / srate;
+pwr_block(slider21 < 0.5);
+hd_chk();
+ost_setup(0, 0.3, 120, 6000, -0.3, 1);
+os_tf = os_f2n(slider26); pdc_bot_ch = 0; pdc_top_ch = 2; pdc_delay = os_lat(os_f);
+hd_vu_d = max(hd_vu_d, sqrt(hd_msq / max(samplesblock, 1))); hd_msq = 0;
+hd_pk_d = max(hd_pk_d, hd_pkm); hd_pkm = 0;
+hd_ml_d = max(hd_ml_d, hd_ml); hd_mr_d = max(hd_mr_d, hd_mr); hd_mm_d = max(hd_mm_d, hd_mm); hd_ms_d = max(hd_ms_d, hd_ms); hd_ml = hd_mr = hd_mm = hd_ms = 0;
+os_snapb(slider(26));
+
+@sample
+spl0 != spl0 ? spl0 = 0; spl1 != spl1 ? spl1 = 0;
+by_in();
+hd_dst == 1 ? ( hd_dk -= hd_dkr; hd_dk <= 0 ? ( hd_dk = 0; update(); hd_kon = hd_key; hd_dst = 2; ); ) :
+hd_dst == 2 ? ( hd_dk += hd_dkr; hd_dk >= 1 ? ( hd_dk = 1; hd_dst = 0; ); );
+in_process(spl0, spl1);
+pwr_in(in_l, in_r);
+inL = pwr_l; inR = pwr_r;
+inmode == 0 ? ( sL = 0.5 * (inL + inR); sR = sL; ) : ( sL = inL; sR = inR; );
+bufA[wp] = sL; bufB[wp] = sR;
+dinc = dspeed / srate;
+tA = tdA.drift_tick(dinc); tB = tdB.drift_tick(dinc);
+pA = pdA.drift_tick(dinc); pB = pdB.drift_tick(dinc);
+lA = ldA.drift_tick(dinc); lB = ldB.drift_tick(dinc);
+dbl_s += (dbl_t - dbl_s) * sm;
+out_s += (out_t - out_s) * sm;
+wid_s += (wid_t - wid_s) * sm;
+dry_s += (dryon - dry_s) * sm;
+dA_s  += ((dA_t + tdrift * tA) * msr - dA_s) * sm;
+dB_s  += ((dB_t + tdrift * tB) * msr - dB_s) * sm;
+dA = min(max(dA_s, 2), bufsize - 4);
+dB = min(max(dB_s, 2), bufsize - 4);
+mode == 0 ? (
+  yA = onA || psA.amt > 0.0001 ? psA.pshift(bufA, 2, rtA, onA) : sL; gA = dry_s;
+  cL = 0; cR = 0;
+) : (
+  yA = hpA.hp_proc(psA.pshift(bufA, dA, rtA, onA)); gA = dbl_s;
+  mode == 1 ? ( cL = sL * dry_s; cR = sR * dry_s; ) : ( cL = 0; cR = 0; );
+);
+yB = hpB.hp_proc(psB.pshift(bufB, dB, rtB, onB)); gB = dbl_s;
+hd_n < 100000000 ? (
+  hd_n += 1;
+  hd_q = min(max((hd_n - dB - 64) * hd_nr, 0), 1); gB *= hd_q * hd_q * (3 - 2 * hd_q);
+  mode != 0 ? ( hd_q = min(max((hd_n - dA - 64) * hd_nr, 0), 1); gA *= hd_q * hd_q * (3 - 2 * hd_q); );
+  hd_n > 4 * srate ? hd_n = 1000000000;
+);
+gA *= exp(ldrift * lA * 0.11512925);
+gB *= exp(ldrift * lB * 0.11512925);
+posA = sideA * (1 - pdrift * (0.5 + 0.5 * pA));
+posB = sideB * (1 - pdrift * (0.5 + 0.5 * pB));
+angA = (posA + 1) * 0.25 * $pi;
+angB = (posB + 1) * 0.25 * $pi;
+oL = cL + yA * gA * cos(angA) + yB * gB * cos(angB);
+oR = cR + yA * gA * sin(angA) + yB * gB * sin(angB);
+mid  = 0.5 * (oL + oR);
+side = 0.5 * (oL - oR) * wid_s;
+hd_dst ? ( hd_dkg = hd_dk * hd_dk * (3 - 2 * hd_dk); mid *= hd_dkg; side *= hd_dkg; );
+hz_wl = mid + side; hz_wr = mid - side;
+CLB[hd_cw] = inL; CLB[64 + hd_cw] = inR;
+hd_ci = (hd_cw - os_lat(os_f)) & 63; hz_cl = CLB[hd_ci]; hz_cr = CLB[64 + hd_ci];
+hd_cw = (hd_cw + 1) & 63;
+hz_fzo += (fz_t - hz_fzo) * sm;
+os_gate();
+os_chg ? ( hz_fclr(); hz_coef(); hzuL.os_clr(); hzuR.os_clr(); hzdL.os_clr(); hzdR.os_clr(); os_hold += 2 * samplesblock; );
+hzuL.os_up(hz_wl); hzuR.os_up(hz_wr);
+os_f == 1 ? (
+  hz_run(hzuL.s0, hzuR.s0); hz_fl = hz_l; hz_fr = hz_r;
+) : (
+  hz_run(hzuL.s0, hzuR.s0); hz_a0 = hz_l; hz_b0 = hz_r;
+  hz_run(hzuL.s1, hzuR.s1); hz_a1 = hz_l; hz_b1 = hz_r;
+  os_f == 2 ? ( hz_fl = hzdL.os_dn(hz_a0, hz_a1, 0, 0); hz_fr = hzdR.os_dn(hz_b0, hz_b1, 0, 0); ) : (
+    hz_run(hzuL.s2, hzuR.s2); hz_a2 = hz_l; hz_b2 = hz_r;
+    hz_run(hzuL.s3, hzuR.s3); hz_a3 = hz_l; hz_b3 = hz_r;
+    hz_fl = hzdL.os_dn(hz_a0, hz_a1, hz_a2, hz_a3); hz_fr = hzdR.os_dn(hz_b0, hz_b1, hz_b2, hz_b3);
+  );
+);
+mix_s += (mix_t - mix_s) * sm;
+hz_yl = hz_cl + (hz_fl - hz_cl) * mix_s; hz_yr = hz_cr + (hz_fr - hz_cr) * mix_s;
+(hd_tk += 1) >= 32 ? ( hd_tk = 0; abs(mb_ft - mb_fc) > 0.01 ? ( mb_fc *= exp((log(mb_ft) - log(mb_fc)) * hd_ck); hz_bqc(C_M1, 4, mb_fc, 0, 0.7071, srate); ); );
+mb_g += (mb_ont - mb_g) * sm;
+mono_s += (monochk - mono_s) * sm;
+mid = 0.5 * (hz_yl + hz_yr); side = 0.5 * (hz_yl - hz_yr);
+hd_hp = mb2.hz_bq(mb1.hz_bq(side, C_M1), C_M1);
+side += mb_g * (hd_hp - side);
+side *= 1 - mono_s;
+hd_osg = os_g * os_g * (3 - 2 * os_g);
+oL = (mid + side) * out_s * hd_osg;
+oR = (mid - side) * out_s * hd_osg;
+pwr_out(oL, oR); oL = pwr_l; oR = pwr_r;
+oL = ostL.ost_band(oL); oR = ostR.ost_band(oR);
+ost_out(oL, oR); oL = ost_l; oR = ost_r;
+oL != oL ? oL = 0; oR != oR ? oR = 0;
+hd_fi < 1 ? (
+  hd_fi = min(hd_fi + hd_fis, 1); hd_z = hd_fi * hd_fi * (3 - 2 * hd_fi);
+  hd_ba = by_d == 0 ? by_il : BY_BUF[(by_w - by_d) & (BY_N - 1)]; hd_bb = by_d == 0 ? by_ir : BY_BUF[BY_N + ((by_w - by_d) & (BY_N - 1))];
+  oL = hd_ba + (oL - hd_ba) * hd_z; oR = hd_bb + (oR - hd_bb) * hd_z;
+);
+spl0 = oL; spl1 = oR;
+wp = (wp + 1) & mask;
+by_out();
+hd_msq += 0.5 * (spl0 * spl0 + spl1 * spl1);
+hd_pkm = max(hd_pkm, max(abs(spl0), abs(spl1)));
+hd_ml = max(hd_ml, abs(spl0)); hd_mr = max(hd_mr, abs(spl1));
+hd_mm = max(hd_mm, abs(0.5 * (spl0 + spl1))); hd_ms = max(hd_ms, abs(0.5 * (spl0 - spl1)));
+
+@gfx 900 355
+ui_begin(900, 355);
+v5_begin();
+v5p_use(4);
+v5_ink = v5p_ink;
+HVF = v5p_bg; HVW = v5p_pk; HVI = v5p_ink; HVL = ui_mix(v5p_ink, v5p_pk, 0.3);
+HVB = ui_mix(v5p_bg, 0, 0.35); HVK = 0x33213F; HVKH = 0x40294F;
+HVH = 0x120C15; HVV = 0xF6E2B0;
+CS1 = 0x9E4A3C; CS2 = 0xC27A3E; CS3 = 0xD6AE64;
+sc != hv_fsc ? (
+  hv_fsc = sc;
+  hv_kt = ui_fitfont(8, 16 * sc) / (16 * sc);
+  hv_f6 = ui_fitfont(6, 26 * sc);
+);
+function hv_ft(px) ( gfx_setfont(8, "Trebuchet MS", px * hv_kt * sc, 'b'); );
+function hv_tl(x, cy, s) local(tw, th) ( gfx_measurestr(s, tw, th); gfx_x = x * sc; gfx_y = cy * sc - th * 0.5; gfx_drawstr(s); );
+function hv_tw(s) local(tw, th) ( gfx_measurestr(s, tw, th); tw / sc; );
+function hv_grad(x, y, w, h, c1, c2) local(r1, g1, b1, r2, g2, b2, x0, y0, x1, y1) (
+  r1 = ((c1 >> 16) & 255) / 255; g1 = ((c1 >> 8) & 255) / 255; b1 = (c1 & 255) / 255;
+  r2 = ((c2 >> 16) & 255) / 255; g2 = ((c2 >> 8) & 255) / 255; b2 = (c2 & 255) / 255;
+  x0 = floor(x * sc + 0.5); y0 = floor(y * sc + 0.5); x1 = floor((x + w) * sc + 0.5); y1 = floor((y + h) * sc + 0.5);
+  x1 > x0 && y1 > y0 ? gfx_gradrect(x0, y0, x1 - x0, y1 - y0, r1, g1, b1, 1, 0, 0, 0, 0, (r2 - r1) / (y1 - y0), (g2 - g1) / (y1 - y0), (b2 - b1) / (y1 - y0), 0);
+);
+function hv_rivet(x, y) ( ui_cola(0, 0.35); v5_d(x + 1, y + 1.5, 4); ui_col(0x8A9198); v5_d(x, y, 4); ui_col(0xB8BEC4); v5_d(x - 0.8, y - 0.8, 2.4); );
+function hv_cham(x, y, w, h, d, f, face) (
+  ui_cola(0xFFFFFF, 0.14); v5_r(x, y + h, w + 1, 1); v5_r(x + w, y, 1, h);
+  ui_col(ui_mix(f, 0, 0.42)); v5_q(x, y, x + w, y, x + w - d, y + d, x + d, y + d);
+  ui_col(ui_mix(f, 0, 0.30)); v5_q(x, y, x + d, y + d, x + d, y + h - d, x, y + h);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.10)); v5_q(x + w, y, x + w, y + h, x + w - d, y + h - d, x + w - d, y + d);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.18)); v5_q(x, y + h, x + d, y + h - d, x + w - d, y + h - d, x + w, y + h);
+  ui_col(face); v5_r(x + d, y + d, w - 2 * d, h - 2 * d);
+);
+function hv_plate(x, y, w, h, ttl, rc) (
+  hv_cham(x, y, w, h, 3, HVF, HVW);
+  hv_ft(18); ui_col(HVI); hv_tl(x + 16, y + 21, ttl);
+  ui_col(rc); v5_r(x + 16, y + 33, hv_tw(ttl), 3);
+);
+function hv_well(x, y, w, h) (
+  ui_cola(0, 0.30); v5_r(x, y, w, h);
+  ui_cola(0, 0.35); v5_r(x, y, w, 3); v5_r(x, y + 3, 3, h - 3);
+  ui_cola(0xFFFFFF, 0.14); v5_r(x, y + h - 2, w, 2); v5_r(x + w - 2, y, 2, h - 2);
+  ui_col(v5p_well); v5_r(x + 3, y + 3, w - 5, h - 5);
+);
+function hv_vuface(x, y, w, h) (
+  ui_cola(0, 0.30); v5_r(x - 9, y - 9, w + 18, h + 18);
+  ui_cola(0, 0.30); v5_r(x - 9, y - 9, w + 18, 3); v5_r(x - 9, y - 6, 3, h + 15);
+  ui_cola(0xFFFFFF, 0.16); v5_r(x - 9, y + h + 7, w + 18, 2); v5_r(x + w + 7, y - 9, 2, h + 16);
+  ui_col(0x0C0C0C); v5_rr(x - 3, y - 3, w + 6, h + 6, 5);
+);
+function hv_vu(x, y, w, h, vdb, pk) local(fx, fy, fw, fh, rad, px, py, i, t, a, s, c, ang0, ang1) (
+  ui_vu_dim = slider21 >= 0.5;
+  ui_spill((x - 3) * sc, (y - 3) * sc, (w + 6) * sc, (h + 6) * sc, 1);
+  ui_col(0x0C0C0C); v5_rr(x - 3, y - 3, w + 6, h + 6, 5);
+  fx = x + 3; fy = y + 3; fw = w - 6; fh = h - 6;
+  ui_glow(floor(fx * sc), floor(fy * sc), fw * sc, fh * sc, 1);
+  rad = min(w * 0.5, h * 0.95); px = fx + fw / 2; py = fy + fh + rad * 0.12;
+  ang0 = -0.72; ang1 = 1.44;
+  ui_col(0x1A1A1C); v5_arc(px, py, rad * 0.78, ang0, ang0 + ang1 * 0.72, 1.2);
+  ui_col(0xB8322A); v5_arc(px, py, rad * 0.8, ang0 + ang1 * 0.72, ang0 + ang1, 2.6);
+  hv_ft(11); i = 0;
+  loop(8, t = i == 0 ? 0 : i == 1 ? 0.2 : i == 2 ? 0.36 : i == 3 ? 0.5 : i == 4 ? 0.62 : i == 5 ? 0.72 : i == 6 ? 0.86 : 1;
+    a = ang0 + ang1 * t; c = t > 0.72 ? 0xB8322A : 0x1A1A1C;
+    ui_col(c); v5_sd(px + sin(a) * rad * 0.86, py - cos(a) * rad * 0.86, i == 5 ? 1.8 : 1.3);
+    (i == 0 || i == 1 || i == 3 || i == 5 || i == 7) ? (
+      s = i == 0 ? "20" : i == 1 ? "10" : i == 3 ? "5" : i == 5 ? "0" : "3";
+      v5_t(px + sin(a) * rad * 1.0, py - cos(a) * rad * 1.0, s); );
+    i += 1; );
+  hv_ft(13); ui_col(0x1A1A1C); v5_t(px, fy + fh - 21, "VU");
+  t = vdb <= -40 ? 0 : (10 ^ (vdb / 20) - 0.1) / (1.4125 - 0.1);
+  t = min(max(t, -0.05), 1.05);
+  hv_dt = min(max(time_precise() - hv_vlt, 0.001), 0.05); hv_vlt = time_precise();
+  hv_vvel += (160 * (t - hv_vpos) - 18 * hv_vvel) * hv_dt; hv_vpos = min(max(hv_vpos + hv_vvel * hv_dt, -0.06), 1.06);
+  a = ang0 + ang1 * hv_vpos;
+  ui_cola(0x5A3A10, 0.25); v5_ln(px + 1.5, py + 1.5, px + 1.5 + sin(a) * rad * 0.92, py + 1.5 - cos(a) * rad * 0.92, 1.2);
+  ui_col(0x151515); v5_ln(px, py, px + sin(a) * rad * 0.92, py - cos(a) * rad * 0.92, 1.3);
+  ui_col(0x1A1A1C); v5_rr(fx + fw / 2 - 18, fy + fh - 9, 36, 9, 2);
+  ui_col(0x050506); v5_sd(fx + fw - 8, fy + 8, 4.2);
+  ui_col(pk ? 0xFF3A2A : 0x5A1410); v5_sd(fx + fw - 8, fy + 8, 3);
+  pk ? ( ui_cola(0xFF3A2A, 0.25); v5_d(fx + fw - 8, fy + 8, 6); );
+);
+function hv_rk(x, y, w, h, on, lg) local(gx, hv) (
+  hv = v5_hit(x, y, w, h);
+  ui_cola(0xFFFFFF, 0.12); v5_r(x - 1, y + h + 1, w + 2, 1); v5_r(x + w + 1, y - 1, 1, h + 2);
+  ui_col(0x050606); v5_rr(x - 1, y - 1, w + 2, h + 2, 3);
+  ui_col(hv ? HVKH : HVK); v5_rr(x, y, w, h, 3);
+  ui_cola(0, 0.45); v5_r(x + 1, y + 1, w - 2, 2); v5_r(x + 1, y + 1, 2, h - 2);
+  ui_cola(0xFFFFFF, 0.06); v5_r(x + 2, y + h - 1, w - 3, 1);
+  gx = x + 7;
+  ui_col(0x050606); v5_rr(gx, y + 5, 7, h - 10, 3.5);
+  on ? ( ui_cola(v5_led, 0.25); v5_rr(gx - 3, y + 3, 13, h - 6, 5); ui_col(v5_led); v5_rr(gx + 2, y + 6, 3, h - 12, 1.5); )
+     : ( ui_col(ui_mix(v5_led, 0x0A0B0B, 0.75)); v5_rr(gx + 2, y + 6, 3, h - 12, 1.5); );
+  gfx_setfont(v5_fk); ui_col(on ? 0xF6F8F4 : 0xA8ACA6); v5_t((gx + 11 + x + w - 4) * 0.5, y + h * 0.5 + 0.5, lg);
+);
+function hv_lp(x, y, w, h, idx, led, lg) local(on) (
+  on = v5_toggle(idx, v5_hit(x, y, w, h));
+  v5_led = led; hv_rk(x, y, w, h, on, lg);
+);
+function hv_pick(x, y, w, h, idx, k, led, lg) (
+  v5_pr && v5_drag == 0 && v5_hit(x, y, w, h) && floor(slider(idx) + 0.5) != k ? ( slider(idx) = k; ui_auto(idx); v5_drag = -1; );
+  v5_led = led; hv_rk(x, y, w, h, floor(slider(idx) + 0.5) == k, lg);
+);
+function hv_box(x, y, w, h, idx, items, cap) local(n, v, i, hv, tx) (
+  v = floor(slider(idx) + 0.5); hv = v5_hit(x, y, w, h);
+  hv_ft(12); ui_col(HVL); v5_t(x + w / 2, y - 12, cap);
+  ui_col(0x050606); v5_rr(x - 1, y - 1, w + 2, h + 2, 3);
+  ui_col(hv ? HVKH : HVK); v5_rr(x, y, w, h, 3);
+  ui_cola(0, 0.45); v5_r(x + 1, y + 1, w - 2, 2); v5_r(x + 1, y + 1, 2, h - 2);
+  ui_cola(0xFFFFFF, 0.06); v5_r(x + 2, y + h - 1, w - 3, 1);
+  gfx_setfont(v5_fk); ui_col(0xF2DFA0); v5_t(x + (w - 14) / 2, y + h * 0.5 + 0.5, v5_part(items, v));
+  tx = x + w - 13; ui_col(0xC8C0CC); v5_q(tx - 4, y + h / 2 - 2, tx + 4, y + h / 2 - 2, tx, y + h / 2 + 3, tx, y + h / 2 + 3);
+  v5_pr && v5_drag == 0 && hv ? (
+    v5_drag = -1;
+    n = 1; i = 0; loop(strlen(items), str_getchar(items, i) == 124 ? n += 1; i += 1; );
+    strcpy(#hv_mm, ""); i = 0;
+    loop(n, i == v ? strcat(#hv_mm, "!"); strcat(#hv_mm, v5_part(items, i)); i < n - 1 ? strcat(#hv_mm, "|"); i += 1; );
+    gfx_x = x * sc; gfx_y = (y + h + 2) * sc; i = gfx_showmenu(#hv_mm);
+    i > 0 ? ( slider(idx) = i - 1; ui_auto(idx); );
+  );
+);
+function hv_glass(x, y, w, h) local(c0, c1, c2) (
+  ui_col(0x050606); v5_rr(x - 6, y - 6, w + 12, h + 12, 5);
+  ui_col(0x1A1C1D); v5_rr(x - 3, y - 3, w + 6, h + 6, 3);
+  c0 = ui_mix(0xA89AAE, 0xD2C6D6, 0.44); c1 = 0xD2C6D6; c2 = ui_mix(0xA89AAE, 0xD2C6D6, 0.16);
+  hv_grad(x, y, w, h * 0.4, c0, c1); hv_grad(x, y + h * 0.4, w, h * 0.6, c1, c2);
+  ui_cola(0, 0.22); v5_r(x, y, w, 2); v5_r(x, y + 2, 2, h - 2);
+);
+function hv_arrkey(x, y, w, h, dir) local(cx, cy, hv) (
+  hv = v5_hit(x, y, w, h);
+  ui_col(0x050606); v5_rr(x - 1, y - 1, w + 2, h + 2, 3);
+  ui_col(hv ? HVKH : HVK); v5_rr(x, y, w, h, 3);
+  ui_cola(0, 0.45); v5_r(x + 1, y + 1, w - 2, 2); v5_r(x + 1, y + 1, 2, h - 2);
+  ui_cola(0xFFFFFF, 0.06); v5_r(x + 2, y + h - 1, w - 3, 1);
+  cx = x + w / 2; cy = y + h / 2; ui_col(v5_cr);
+  dir < 0 ? gfx_triangle((cx - 5.5) * sc, cy * sc, (cx + 3.5) * sc, (cy - 5.5) * sc, (cx + 3.5) * sc, (cy + 5.5) * sc)
+          : gfx_triangle((cx + 5.5) * sc, cy * sc, (cx - 3.5) * sc, (cy - 5.5) * sc, (cx - 3.5) * sc, (cy + 5.5) * sc);
+);
+function hv_preset(x, y, w, cur) local(n, sel, open, gx, i) (
+  n = pk_pcount(#hv_pm); sel = 0; open = 0;
+  v5_pr && v5_drag == 0 && v5_hit(x, y, 36, 26) ? ( sel = cur <= 1 || cur > n ? n : cur - 1; v5_drag = -1; );
+  v5_pr && v5_drag == 0 && v5_hit(x + 40, y, 36, 26) ? ( sel = cur >= n || cur < 1 ? 1 : cur + 1; v5_drag = -1; );
+  hv_arrkey(x, y, 36, 26, -1); hv_arrkey(x + 40, y, 36, 26, 1);
+  gx = x + 86; hv_glass(gx, y + 2, w - 86, 22);
+  cur >= 1 && cur <= n ? pk_pitem(#hv_pm, cur, #hv_pl) : strcpy(#hv_pl, "--");
+  v5_lcdfit(#hv_pl, 16 * hv_kt, w - 86 - 16, 12); ui_col(0x1A121C); hv_tl(gx + 8, y + 13.5, #hv_pl);
+  v5_pr && v5_drag == 0 && v5_hit(gx, y + 2, w - 86, 22) ? ( open = 1; v5_drag = -1; );
+  open ? (
+    strcpy(#hv_pmm, ""); i = 1;
+    loop(n, i == cur ? strcat(#hv_pmm, "!"); strcat(#hv_pmm, pk_pitem(#hv_pm, i, #hv_pt)); i < n ? strcat(#hv_pmm, "|"); i += 1; );
+    gfx_x = gx * sc; gfx_y = (y + 30) * sc; i = gfx_showmenu(#hv_pmm); i > 0 && i <= n ? sel = i;
+  );
+  sel;
+);
+function hv_sml(x, y) local(i, cur, on) (
+  cur = ui_sz == 1 ? 0 : ui_sz == 2 ? 2 : 1;
+  ui_col(0x050505); v5_rr(x - 2, y - 2, 84, 22, 3);
+  i = 0; loop(4, on = i < 3 ? i == cur : ui_help_open;
+    v5_pr && v5_drag == 0 && v5_hit(x + i * 20, y, 20, 18) ? (
+      i == 0 ? ui_sz = 1 : i == 1 ? ui_sz = 0 : i == 2 ? ui_sz = 2 : ( ui_help_open = 1; ui_help_new = 1; );
+      v5_drag = -1; on = 1;
+    );
+    ui_col(on ? 0xF0A030 : HVK); v5_r(x + i * 20 + (i > 0), y, 20 - (i > 0), 18);
+    on ? ( ui_cola(0xFFF0C8, 0.3); v5_r(x + i * 20 + 2, y + 2, 16, 14); );
+    hv_ft(11); ui_col(on ? 0x3A2408 : v5_cr); v5_t(x + i * 20 + 10, y + 9, i == 0 ? "S" : i == 1 ? "M" : i == 2 ? "L" : "?");
+    i += 1; );
+);
+function hv_fmt(idx) local(v) (
+  v = slider(idx);
+  idx == 2 ? sprintf(#hv_hv, "%.1f ms", v)
+  : idx == 5 || idx == 13 || idx == 16 ? sprintf(#hv_hv, "%+.1f dB", v)
+  : idx == 6 ? ( v >= 1000 ? sprintf(#hv_hv, "%.2f kHz", v / 1000) : sprintf(#hv_hv, "%d Hz", floor(v + 0.5)); )
+  : idx == 18 || idx == 19 ? ( abs(v) < 0.05 ? strcpy(#hv_hv, "OFF") : sprintf(#hv_hv, "%+.1f ct", v); )
+  : idx == 24 ? ( v < 0.5 ? strcpy(#hv_hv, "OFF") : strcpy(#hv_hv, v5_part("OFF|44 Hz|66 Hz|88 Hz|110 Hz|220 Hz|330 Hz", floor(v + 0.5))); )
+  : idx == 23 ? ( v < 0.5 ? strcpy(#hv_hv, "OFF") : sprintf(#hv_hv, "%d %%", floor(v + 0.5)); )
+  : sprintf(#hv_hv, "%d %%", floor(v + 0.5));
+);
+function hv_dial(cx, cy, r, idx, lo, hi, def, lbl, cap, pc) local(n, k, e, x0, y0, w0, h0, ds, hw) (
+  n = v5_ctl(idx, lo, hi, def, hv_lg, v5_hitc(cx, cy, r + 8), 0, 200);  hv_lg = 0;
+  hv_st > 1 ? ( n = floor(n * (hv_st - 1) + 0.5) / (hv_st - 1); v5_drag == idx ? slider(idx) = lo + n * (hi - lo); );
+  v5_act ? ( hv_fmt(idx); hv_hon = 1; hv_hx = cx; hv_hy = cy + r + 19; );
+  k = n + 10 * (v5_act ? 1 : 0);
+  k != HDK[idx] ? (
+    HDK[idx] = k;
+    ds = gfx_dest;  gfx_dest = 120;  gfx_a = 1;
+    hw = hv_hw > 0 ? hv_hw : 41;
+    e = r + 8;  x0 = floor((cx - hw) * sc);  y0 = floor((cy - e) * sc);  w0 = ceil((cx + hw) * sc) - x0;  h0 = ceil((cy + r + 30) * sc) - y0;
+    gfx_x = x0;  gfx_y = y0;  gfx_mode = 2;  gfx_blit(119, 1, 0, x0, y0, w0, h0, x0, y0, w0, h0);  gfx_mode = 0;
+    ui_col(HVL);  v5_sd(cx + sin(-0.75 * $pi) * (r + 6), cy - cos(-0.75 * $pi) * (r + 6), 1.6);  v5_sd(cx + sin(0.75 * $pi) * (r + 6), cy - cos(0.75 * $pi) * (r + 6), 1.6);
+    hv_ctr ? v5_sd(cx, cy - r - 6, 1.6);
+    hv_st > 2 ? ( e = 1; loop(hv_st - 2, ui_col(HVL); v5_sd(cx + sin(-0.75 * $pi + 1.5 * $pi * e / (hv_st - 1)) * (r + 6), cy - cos(-0.75 * $pi + 1.5 * $pi * e / (hv_st - 1)) * (r + 6), 1.2); e += 1; ); );
+    v5_deskc(cx, cy, r, n, cap, pc, 16 + idx);
+    !v5_act ? ( hv_ft(16); ui_col(HVI); v5_t(cx, cy + r + 19, lbl); );
+    gfx_dest = ds;
+  );
+  hv_ctr = 0;  hv_st = 0;  hv_hw = 0;
+);
+
+function hv_bar(pk, b) local(d) (
+  d = 20 * log10(max(pk, 0.00001)) + 18;
+  d > b ? d : max(d, b - 0.6);
+);
+function hv_leds(cx, lv, lg) local(i, t, c, y) (
+  ui_col(0x0A070C); v5_rr(cx - 8, 118, 16, 114, 5);
+  i = 0;
+  loop(8,
+    t = 15 - i * 5; y = 128 + i * 13.4;
+    c = t >= 10 ? 0xFF3A2A : t >= 5 ? 0xFF8A1E : t >= 0 ? 0xFFC81E : t >= -10 ? 0x3CE05A : 0x3A9CFF;
+    lv >= t ? ( ui_cola(c, 0.25); v5_d(cx, y, 6.5); ui_col(c); v5_d(cx, y, 4); ) : ( ui_col(ui_mix(c, 0, 0.78)); v5_d(cx, y, 4); );
+    i += 1;
+  );
+  hv_ft(13); ui_col(HVL); v5_t(cx, 246, lg);
+);
+
+HDK = 400000;
+hv_bk = gfx_w != hv_bw || gfx_h != hv_bh || sc != hv_bs;
+hv_bk ? (
+  hv_bw = gfx_w; hv_bh = gfx_h; hv_bs = sc;
+  gfx_setimgdim(119, gfx_w, gfx_h); gfx_dest = 119; gfx_a = 1; gfx_mode = 0;
+  ui_col(ui_mix(v5p_bg, 0, 0.3)); gfx_rect(0, 0, gfx_w, gfx_h);
+  hv_grad(0, 0, 900, 355, ui_mix(v5p_bg, 0xFFFFFF, 0.22), ui_mix(v5p_bg, 0, 0.22));
+  ui_cola(0xFFFFFF, 0.14); v5_r(0, 0, 900, 1.5); v5_r(0, 0, 1.5, 355);
+  ui_cola(0, 0.3); v5_r(0, 352, 900, 3); v5_r(897, 0, 3, 355);
+  hv_rivet(8, 8); hv_rivet(892, 8); hv_rivet(8, 347); hv_rivet(892, 347);
+
+  ui_col(HVB); v5_r(16, 16, 868, 38);
+  ui_col(0x050606); v5_d(44, 35, 17); ui_col(v5_cr); v5_d(44, 35, 15); ui_col(HVB); v5_d(44, 35, 13);
+  hv_ft(10); ui_col(0xF4F6F8); ui_ctext(44 * sc, 35 * sc, "GFX");
+  gfx_setfont(6, "Trebuchet MS", hv_f6, 'b'); ui_col(v5_cr); hv_tl(70, 35, "DAART"); hv_sx = 70 + hv_tw("DAART") + 10;
+  hv_ft(13); ui_col(ui_mix(v5_cr, HVB, 0.25)); hv_tl(hv_sx, 36, "HAAS DOUBLER"); hv_sx += hv_tw("HAAS DOUBLER") + 16;
+  v5_stripes(hv_sx, 16, 54, CS1, CS2, CS3);
+  ui_col(0x050606); v5_r(16, 54, 868, 2);
+
+  hv_plate(16, 64, 132, 275, "INPUT", v5p_acc);
+  hv_plate(156, 64, 420, 275, "PROCESS", 0xE8B84A);
+  hv_plate(584, 64, 300, 275, "OUTPUT", 0x6CC4B0);
+  hv_vuface(662, 126, 144, 72);
+
+  gfx_setimgdim(120, gfx_w, gfx_h); gfx_dest = 120; gfx_x = 0; gfx_y = 0; gfx_a = 1; gfx_mode = 2; gfx_blit(119, 1, 0); gfx_mode = 0;
+  memset(HDK, -1, 64);
+  gfx_dest = -1;
+);
+
+hv_hon = 0;
+hv_dial(82, 150, 20, 16, -24, 12, 0, "TRIM", 0x2A2D30, 0xE6ECEA);
+hv_lg = 1; hv_dial(206, 150, 22, 2, 1, 40, 12, "DELAY", 0xE8B84A, 0x1A1A1C);
+hv_dial(290, 154, 18, 5, -24, 6, 0, "LEVEL", 0xC8B0D0, 0x1A1A1C);
+hv_lg = 1; hv_dial(374, 154, 18, 6, 20, 1000, 150, "LOW CUT", 0xF2C21B, 0x1A1A1C);
+hv_dial(206, 254, 20, 7, 0, 100, 100, "WIDTH", 0x6CC4B0, 0x1A1A1C);
+hv_ctr = 1; hv_dial(290, 258, 16, 18, -50, 50, 0, "DETUNE L", 0xB49CE8, 0x1A1A1C);
+hv_ctr = 1; hv_dial(374, 258, 16, 19, -50, 50, 0, "DETUNE R", 0xB49CE8, 0x1A1A1C);
+hv_dial(480, 254, 20, 23, 0, 100, 0, "FIZZ", 0xEC7A6E, 0x1A1A1C);
+hv_hw = 40; hv_dial(650, 282, 16, 22, 0, 100, 100, "MIX", 0xE2E2DF, 0x1A1A1C);
+hv_st = 7; hv_hw = 44; hv_dial(734, 282, 16, 24, 0, 6, 0, "MONO BASS", 0xC08850, 0x1A1A1C);
+hv_hw = 40; hv_dial(818, 282, 16, 13, -24, 12, 0, "OUT", 0x2A2D30, 0xE6ECEA);
+gfx_x = 0; gfx_y = 0; gfx_a = 1; gfx_mode = 2; gfx_blit(120, 1, 0); gfx_mode = 0;
+
+hv_box(32, 236, 100, 26, 12, "MONO SUM|STEREO", "SOURCE");
+hv_lp(32, 286, 100, 26, 17, 0x3CE05A, "GUARD");
+hv_pick(274, 72, 54, 24, 1, 0, 0xFFD84A, "L/R");
+hv_pick(334, 72, 58, 24, 1, 1, 0xFFD84A, "LCR");
+hv_pick(398, 72, 84, 24, 1, 2, 0xFFD84A, "SPREAD");
+hv_lp(494, 72, 64, 24, 15, 0xFFC81E, "DRY");
+hv_box(436, 132, 88, 26, 3, "x2|x3|x4|x5|x6", "RIGHT TIME");
+slider1 < 0.5 ? ( ui_cola(HVW, 0.62); v5_r(432, 110, 96, 52); );
+hv_lp(436, 174, 88, 26, 4, 0xFF8A3A, "SWAP");
+hv_lp(744, 72, 124, 24, 14, 0x5AD8FF, "MONO CHECK");
+
+hv_vl = hd_vu_d; hd_vu_d = 0;
+hv_vdb = 20 * log10(max(hv_vl, 0.00001)) + 18;
+hv_vrm += ((hv_vdb > -60 ? hv_vdb : -60) - hv_vrm) * 0.35;
+hv_pkv = hd_pk_d; hd_pk_d = 0;
+hv_pkv > 0.891 ? hv_pkt = time_precise();
+v5_pr && v5_drag == 0 && v5_hit(662, 126, 144, 72) ? ( hv_pkt = 0; v5_drag = -1; );
+hv_vu(662, 126, 144, 72, hv_vrm, time_precise() - hv_pkt < 1.2);
+
+hv_mv = hd_ml_d; hd_ml_d = 0; hv_bl = hv_bar(hv_mv, hv_bl);
+hv_mv = hd_mr_d; hd_mr_d = 0; hv_br = hv_bar(hv_mv, hv_br);
+hv_mv = hd_mm_d; hd_mm_d = 0; hv_bm = hv_bar(hv_mv, hv_bm);
+hv_mv = hd_ms_d; hd_ms_d = 0; hv_bs = hv_bar(hv_mv, hv_bs);
+hv_leds(616, hv_bl, "L"); hv_leds(636, hv_br, "R");
+hv_leds(834, hv_bm, "M"); hv_leds(854, hv_bs, "S");
+
+hv_hon ? (
+  hv_ft(16); hv_hw2 = hv_tw(#hv_hv);
+  ui_cola(HVH, 0.94); v5_rr(hv_hx - hv_hw2 / 2 - 5, hv_hy - 10, hv_hw2 + 10, 20, 3);
+  ui_col(HVV); v5_t(hv_hx, hv_hy, #hv_hv);
+);
+
+#hv_pm = "Init|Short|Med|Long|Classic Haas|Wide Spread|Super Wobble|Vintage ADT|Mono Safe|Air Double|Club Spread|Half Blend";
+prs_cur_d > 0 ? ( pr_cur = prs_cur_d; prs_cur_d = 0; );
+hv_k = hv_preset(392, 22, 248, pr_cur);
+hv_k > 0 ? ( prs_dirty = hv_k; pr_cur = hv_k; );
+by_keywh(650, 22, 84, 28, 21, 7);
+os_key(766, 25, 26, 0xBFC6C8, 15);
+hv_sml(800, 27);
+
+mouse_wheel = 0;
+pk_end();
+ui_help_xh = 262;
+ui_name_keys(); ui_help();
+ui_help_open ? ( mouse_x = ui_mx; mouse_y = ui_my;  pwr_panel(ui_help_cx + 30 * ui_help_s, ui_help_cy + 118 * ui_help_s, ui_help_s, 15, ui_help_clk, ui_mw); );
+ui_help_open ? ( psw_gt = psw_row(ui_help_cx + ui_help_cw * 0.5, ui_help_cy + 290 * ui_help_s, ui_help_s, 15, ui_help_clk, psw_view >= 0.5); psw_gt >= 0 ? ( psw_view = psw_gt; psw_allg(psw_gt); slider_automate(psw_view); ); );
+prev_down = mdown;
