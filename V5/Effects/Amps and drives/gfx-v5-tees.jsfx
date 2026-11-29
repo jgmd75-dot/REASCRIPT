@@ -1,0 +1,618 @@
+desc:Tees [bit crusher] (GFX V5)
+//tags: bit crusher bitcrusher lo-fi lofi decimator sample rate reduction quantiser aliasing dither jitter retro digital filter v5
+//author: GardenFX
+// by JGWizrad / Garden FX (GFX)
+// Requires gfx-v5-drift, gfx-v5-output, gfx-v5-ui, gfx-v5-panel, gfx-v5-os, gfx-v5-power, gfx-v5-bypass, gfx-v5-sliders, gfx-v5-v5-parts, gfx-v5-v5-palette (.jsfx-inc) in the same folder.
+
+slider20:psw_view=0<0,1,1{Panel only,Show all}>-Parameter sliders
+slider1:te_drv=0<0,36,0.1>-Drive (dB)
+slider2:te_bits=12<1,24,0.01>-Bits
+slider3:te_dith=0<0,100,0.1>-Dither (%)
+slider4:te_rise=0<0,1,1{Mid-tread,Mid-rise}>-Quantiser steps
+slider5:te_rate=22050<110,48000,1>-Rate (Hz)
+slider6:te_jit=0<0,100,0.1>-Jitter (%)
+slider7:te_aa=0<0,1,1{Off,On}>-Anti-alias filter
+slider8:te_img=0<0,1,1{Off,On}>-Smooth (image filter)
+slider9:te_ftyp=0<0,4,1{Off,Low pass,Band pass,High pass,Notch}>-Filter type
+slider10:te_fpos=1<0,1,1{Before the crusher,After the crusher}>-Filter position
+slider11:te_cut=2200<22,22000,1>-Filter cutoff (Hz)
+slider12:te_res=30<0,100,0.1>-Filter resonance (%)
+slider13:te_mix=100<0,100,0.1>-Mix (%)
+slider14:te_out=0<-24,12,0.1>-Output (dB)
+slider15:te_sat=15<0,100,0.1>-Saturation (%)
+slider16:te_drift=50<0,100,0.1>-Drift (%)
+slider17:te_os=0<0,2,1{1x,2x,4x}>-Oversampling
+slider18:te_byp=0<0,1,1{Off,On}>-Bypass
+slider19:prs_sel=0<0,13,1{No preset,Init,Warm 12,Dusty 8,Crunch 4,Chip Lead,Phone Line,Jitter Haze,Fold Down,Grit Blend,Robot Voice,Ghost Pad,Res Sweep,Hard Smash}>-Preset
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+import gfx-v5-drift.jsfx-inc
+import gfx-v5-output.jsfx-inc
+import gfx-v5-ui.jsfx-inc
+import gfx-v5-panel.jsfx-inc
+import gfx-v5-os.jsfx-inc
+import gfx-v5-power.jsfx-inc
+import gfx-v5-bypass.jsfx-inc
+import gfx-v5-sliders.jsfx-inc
+import gfx-v5-v5-parts.jsfx-inc
+import gfx-v5-v5-palette.jsfx-inc
+
+@init
+function psw_all(v) ( slider_show(1048575, v); );
+function psw_allg(v) ( slider_show(1048575, v); );
+#ui_man = "gfx-v5-tees";
+ext_noinit = 1;
+
+TE_DRY = 100000; TE_DN = 64;
+
+function te_tc(ms) ( 1 - exp(-1 / (max(ms, 0.005) * 0.001 * srate)); );
+function te_db(d) ( exp(d * 0.11512925464970228); );
+function te_tn(x) ( abs(x) < 0.000000000001 ? 0 : x; );
+
+function te_lp(x, c1, c2, c3) instance(s1, s2) local(v1, v2, v3) (
+  v3 = x - s2; v1 = c1 * s1 + c2 * v3; v2 = s2 + c2 * s1 + c3 * v3;
+  s1 = 2 * v1 - s1; s2 = 2 * v2 - s2;
+  v2;
+);
+function te_lpclr() instance(s1, s2) ( s1 = s2 = 0; );
+function te_lptidy() instance(s1, s2) ( s1 = te_tn(s1); s2 = te_tn(s2); );
+
+function te_bset(g) (
+  te_p1 = 1 / (1 + g * (g + 0.7653668647301796)); te_p2 = g * te_p1; te_p3 = g * te_p2;
+  te_p4 = 1 / (1 + g * (g + 1.8477590650225735)); te_p5 = g * te_p4; te_p6 = g * te_p5;
+);
+
+function te_clock() local(st) (
+  te_inc >= 1 ? (
+    te_cap = 1; te_d = 0; te_ph = 0;
+  ) : (
+    st = te_inc * te_jm;
+    te_ph += st;
+    te_ph >= 1 ? (
+      te_cap = 1; te_ph -= 1; te_ph >= 1 ? te_ph -= floor(te_ph);
+      te_d = min(te_ph / st, 0.999);
+      te_jm = 1 + te_ja * (rand(1) * 2 - 1);
+    ) : te_cap = 0;
+  );
+);
+
+function te_q(v) local(u, a, b, m) (
+  te_dta > 0 ? v += te_dta * (rand(1) - rand(1)) / te_L;
+  u = min(max(v, -1), 1);
+  m = 1 - 0.5 / te_L;
+  a = floor(u * te_L + 0.5) / te_L;
+  b = min(max((floor(u * te_L) + 0.5) / te_L, -m), m);
+  a + (b - a) * te_rm;
+);
+
+function te_ch(x) instance(xp, hd, op, r0, r1, r2) local(a, v, q, st, cur, y, d) (
+  a = this.f1.te_lp(x, te_p1, te_p2, te_p3);
+  a = this.f2.te_lp(a, te_p4, te_p5, te_p6);
+  a = x + (a - x) * te_aam;
+  te_cap ? (
+    d = te_d;
+    v = xp + (a - xp) * (1 - d);
+    q = te_q(v);
+    st = (q - hd) * te_bw; hd = q;
+    op += st * d * d * 0.5;
+    cur = hd + st * (d - d * d * 0.5 - 0.5);
+  ) : cur = hd;
+  y = op; op = cur; xp = a;
+  a = this.f3.te_lp(y, te_p1, te_p2, te_p3);
+  a = this.f4.te_lp(a, te_p4, te_p5, te_p6);
+  y += (a - y) * te_imm;
+  os_f == 2 ? ( a = r0; r0 = y; y = a; ) :
+  os_f == 4 ? ( a = r2; r2 = r1; r1 = r0; r0 = y; y = a; );
+  y;
+);
+function te_chclr() instance(xp, hd, op, r0, r1, r2) (
+  xp = hd = op = r0 = r1 = r2 = 0;
+  this.f1.te_lpclr(); this.f2.te_lpclr(); this.f3.te_lpclr(); this.f4.te_lpclr();
+);
+function te_chtidy() instance(xp, hd, op) (
+  this.f1.te_lptidy(); this.f2.te_lptidy(); this.f3.te_lptidy(); this.f4.te_lptidy();
+);
+
+function te_mf(x) instance(s1, s2) local(v1, v2, v3, kb) (
+  v3 = x - s2; v1 = te_fa1 * s1 + te_fa2 * v3; v2 = s2 + te_fa2 * s1 + te_fa3 * v3;
+  s1 = 2 * v1 - s1; s2 = 2 * v2 - s2;
+  kb = te_fk * v1;
+  te_w0 * x + te_w1 * v2 + te_w2 * kb + te_w3 * (x - kb - v2) + te_w4 * (x - kb);
+);
+function te_mfclr() instance(s1, s2) ( s1 = s2 = 0; );
+function te_mftidy() instance(s1, s2) ( s1 = te_tn(s1); s2 = te_tn(s2); );
+
+function te_fset() (
+  te_fk = 2 - 1.96 * sqrt(min(max(te_res, 0), 100) / 100);
+  te_fa1 = 1 / (1 + te_fg * (te_fg + te_fk)); te_fa2 = te_fg * te_fa1; te_fa3 = te_fg * te_fa2;
+);
+function te_fgt() ( tan($pi * min(max(te_cut, 22), min(22000, 0.45 * srate)) / srate); );
+
+function te_srinit() (
+  te_sr = srate;
+  te_ksm = te_tc(30); te_ksw = te_tc(10);
+  rs_c = 1 / (0.015 * srate);
+  te_pgc = 1 / (0.006 * srate);
+  te_dcr = 1 - 2 * $pi * 5 / srate;
+);
+function te_clear() (
+  cL.te_chclr(); cR.te_chclr(); fL.te_mfclr(); fR.te_mfclr();
+  uA.os_clr(); uB.os_clr(); dA.os_clr(); dB.os_clr();
+  te_dxl = te_dxr = te_dyl = te_dyr = 0;
+  memset(TE_DRY, 0, 2 * TE_DN);
+);
+
+os_design();
+os_f = os_tf = os_f2n(te_os);
+os_base = 1;
+te_srinit();
+te_clear();
+os_gsetup();
+pdc_bot_ch = 0; pdc_top_ch = 2; pdc_delay = os_base + os_lat(os_f);
+by_setup(18);
+ost_init(0); ostL.ost_ch_init(); ostR.ost_ch_init();
+dC.drift_init(0.8 + rand(1) * 0.4); dB2.drift_init(0.8 + rand(1) * 0.4);
+drift_macro(50);
+pwr_init(); pwr_sag = 0.05; pwr_rip = 0.002; pwr_wu_loss = 0.15; pwr_wu_drv = 1.05; pwr_wu_lp = 16000; pwr_wu_wob = 0.03; pwr_bloom = 0;
+te_ph = 0; te_jm = 1; te_cap = 0; te_d = 0; te_dw = 0;
+te_pos = te_fpos >= 0.5; te_pg = 1;
+te_pk_d = 0; te_ol = te_or = te_on = 0;
+rs_f = 1;
+te_snap = 1;
+
+ui_thm = 5; ui_hw = 1;
+!ui_dflt ? ( ui_sz = 0; pr_cur = 1; );
+ui_dflt = 1;
+
+#te_pm = "Init|Warm 12|Dusty 8|Crunch 4|Chip Lead|Phone Line|Jitter Haze|Fold Down|Grit Blend|Robot Voice|Ghost Pad|Res Sweep|Hard Smash";
+function te_set(dv, bt, dt, ri, rt, jt, aa, im, ft, fp, ct, rs, mx, ot, sa) (
+  te_drv = dv; te_bits = bt; te_dith = dt; te_rise = ri; te_rate = rt; te_jit = jt; te_aa = aa; te_img = im;
+  te_ftyp = ft; te_fpos = fp; te_cut = ct; te_res = rs; te_mix = mx; te_out = ot; te_sat = sa;
+);
+function load_preset(p) local(i) (
+  p == 1  ? te_set(0, 12, 0, 0, 22050, 0, 0, 0, 0, 1, 2200, 30, 100, 0, 15) :
+  p == 2  ? te_set(3, 12, 0, 0, 26000, 0, 1, 1, 1, 1, 11000, 20, 100, -1, 20) :
+  p == 3  ? te_set(2, 8, 40, 0, 16000, 4, 1, 0, 1, 1, 7700, 15, 100, -1, 20) :
+  p == 4  ? te_set(9, 4, 0, 0, 11000, 0, 0, 0, 3, 0, 110, 10, 100, -2.5, 25) :
+  p == 5  ? te_set(0, 5, 0, 1, 22050, 0, 0, 0, 0, 1, 2200, 30, 100, 0, 10) :
+  p == 6  ? te_set(4, 8, 10, 0, 8000, 2, 1, 1, 2, 1, 1650, 35, 100, 6.5, 25) :
+  p == 7  ? te_set(0, 10, 20, 0, 13000, 60, 0, 1, 0, 1, 2200, 30, 70, 0, 15) :
+  p == 8  ? te_set(0, 16, 0, 0, 4400, 0, 0, 0, 0, 1, 2200, 30, 100, 0, 10) :
+  p == 9  ? te_set(6, 6, 0, 0, 9900, 8, 0, 0, 0, 1, 2200, 30, 40, 0, 20) :
+  p == 10 ? te_set(3, 6, 0, 1, 2200, 0, 0, 0, 3, 1, 220, 20, 100, 3, 15) :
+  p == 11 ? te_set(0, 3, 100, 0, 33000, 0, 0, 1, 1, 1, 3300, 50, 50, 0, 10) :
+  p == 12 ? te_set(2, 10, 0, 0, 18000, 0, 0, 0, 1, 0, 880, 80, 100, -1.5, 15) :
+  p == 13 ? te_set(24, 3, 0, 1, 6600, 15, 0, 0, 0, 1, 2200, 30, 100, -3.5, 30);
+  i = 1; loop(15, ui_auto(i); i += 1; );
+  pr_cur = p;
+);
+
+function prs_hash() local(i, h) ( h = 0; i = 1; loop(18, i != 17 && i != 18 ? h += slider(i) * (1 + i * 0.7071); i += 1; ); h; );
+function prs_same() local(h, r) ( h = prs_hash(); r = h == prs_h0; prs_h0 = h; r; );
+function prs_chk() local(k) (
+  prs_dirty > 0 ? (
+    k = prs_dirty; prs_dirty = 0; load_preset(k);
+    k <= 13 ? ( prs_sel = k; slider_automate(prs_sel); prs_cur_d = k; );
+    prs_last = prs_sel; prs_h0 = prs_hash();
+  ) : prs_ok ? (
+    prs_sel = max(0, min(13, prs_sel | 0));
+    prs_hs = prs_same(); prs_sel != prs_last ? ( prs_last = prs_sel; prs_sel > 0 && prs_hs ? ( load_preset(prs_sel); prs_cur_d = prs_sel; prs_h0 = prs_hash(); ); );
+  ) : ( prs_last = prs_sel | 0; prs_ok = 1; prs_h0 = prs_hash(); );
+);
+prs_ok = 0; prs_dirty = 0;
+
+function te_params() local(t) (
+  te_dgt = te_db(min(max(te_drv, 0), 36));
+  te_pct = exp(-0.5 * log(te_dgt));
+  te_bt = min(max(te_bits, 1), 24);
+  te_dtt = min(max(te_dith, 0), 100) / 100;
+  te_rmt = te_rise >= 0.5;
+  te_rtt = log(min(max(te_rate, 110), 48000));
+  te_ja = min(max(te_jit, 0), 100) / 100 * 0.5;
+  te_aat = te_aa >= 0.5; te_imt = te_img >= 0.5;
+  t = te_ftyp | 0;
+  te_v0 = t == 0; te_v1 = t == 1; te_v2 = t == 2; te_v3 = t == 3; te_v4 = t == 4;
+  te_fgtt = te_fgt();
+  te_mxt = min(max(te_mix, 0), 100) / 100;
+  te_ogt = te_db(min(max(te_out, -24), 12));
+  te_snap ? (
+    te_dg = te_dgt; te_pc = te_pct; te_bc = te_bt; te_L = 2 ^ (te_bc - 1); te_dta = te_dtt; te_rm = te_rmt; te_rt = te_rtt;
+    te_aam = te_aat; te_imm = te_imt; te_w0 = te_v0; te_w1 = te_v1; te_w2 = te_v2; te_w3 = te_v3; te_w4 = te_v4;
+    te_fg = te_fgtt; te_mx = te_mxt; te_og = te_ogt; te_pos = te_fpos >= 0.5;
+    te_snap = 0;
+  );
+  te_fset();
+);
+te_params();
+te_fg = te_fgtt; te_fset();
+
+@slider
+(psw_view >= 0.5) != psw_last ? ( psw_last = psw_view >= 0.5; psw_all(psw_last); );
+prs_chk();
+te_params();
+os_tf = os_f2n(te_os);
+os_snap(slider(17));
+
+@block
+prs_chk();
+srate != te_sr ? ( te_srinit(); te_fgtt = te_fgt(); te_fg = te_fgtt; te_fset(); );
+rs_now = time_precise();
+rs_last > 0 && rs_now - rs_last > max(0.15, 4 * samplesblock / srate) && !(play_position > rs_gpp && play_position - rs_gpp < 4 * rs_gpd + 0.05) ? ( rs_f = 0; te_clear(); );
+rs_last = rs_now; rs_gpp = play_position; rs_gpd = samplesblock / srate;
+te_params();
+os_tf = os_f2n(te_os);
+drift_macro(te_drift);
+te_drc = 1 + 0.012 * dm_a * dC.drift_tick(0.05 * dm_s * samplesblock / srate);
+te_drb = 0.12 * dm_a * dB2.drift_tick(0.03 * dm_s * samplesblock / srate);
+te_satv = min(max(te_sat, 0), 100) / 100;
+ost_setup(te_satv, 0.3, 120, 6000, -0.3, 1);
+pdc_bot_ch = 0; pdc_top_ch = 2; pdc_delay = os_base + os_lat(os_f);
+pwr_block(te_byp < 0.5);
+cL.te_chtidy(); cR.te_chtidy(); fL.te_mftidy(); fR.te_mftidy();
+te_on > 0 ? ( te_olv_d = max(te_olv_d, sqrt(te_ol / te_on)); te_orv_d = max(te_orv_d, sqrt(te_or / te_on)); ); te_ol = te_or = te_on = 0;
+os_snapb(slider(17));
+
+@serialize
+file_var(0, ui_sz); file_var(0, pr_cur);
+pwr_ser();
+file_avail(0) != 0 ? file_var(0, prs_last) : prs_last = prs_sel | 0; prs_ok = 1;
+
+@sample
+spl0 != spl0 ? spl0 = 0; spl1 != spl1 ? spl1 = 0;
+by_in();
+TE_DRY[te_dw] = spl0; TE_DRY[TE_DN + te_dw] = spl1;
+te_dg += (te_dgt - te_dg) * te_ksm; te_pc += (te_pct - te_pc) * te_ksm;
+te_mx += (te_mxt - te_mx) * te_ksm; te_og += (te_ogt - te_og) * te_ksm;
+te_dta += (te_dtt - te_dta) * te_ksm; te_dta < 0.000001 ? te_dta = 0;
+te_aam += (te_aat - te_aam) * te_ksw; te_imm += (te_imt - te_imm) * te_ksw;
+te_rm += (te_rmt - te_rm) * te_ksw;
+te_w0 += (te_v0 - te_w0) * te_ksw; te_w1 += (te_v1 - te_w1) * te_ksw; te_w2 += (te_v2 - te_w2) * te_ksw;
+te_w3 += (te_v3 - te_w3) * te_ksw; te_w4 += (te_v4 - te_w4) * te_ksw;
+te_bx = te_bt + te_drb;
+abs(te_bc - te_bx) > 0.00001 ? ( te_bc += (te_bx - te_bc) * te_ksm; te_L = 2 ^ (te_bc - 1); );
+te_rt += (te_rtt - te_rt) * te_ksm;
+te_fg != te_fgtt ? ( te_fg += (te_fgtt - te_fg) * te_ksm; abs(te_fg - te_fgtt) < 0.0000001 ? te_fg = te_fgtt; te_fset(); );
+te_rx = exp(te_rt) * te_drc;
+te_rx != te_rxl ? (
+  te_rxl = te_rx;
+  te_fs = srate * os_f;
+  te_inc = te_rx >= srate ? 1 : te_rx / te_fs;
+  te_bw = min(max(2 - 2 * te_rx / srate, 0), 1);
+  te_bset(tan($pi * min(0.45 * te_rx, 0.45 * te_fs) / te_fs));
+);
+(te_fpos >= 0.5) != te_pos ? ( te_pg = max(te_pg - te_pgc, 0); te_pg == 0 ? ( te_pos = te_fpos >= 0.5; fL.te_mfclr(); fR.te_mfclr(); ); ) : te_pg < 1 ? te_pg = min(te_pg + te_pgc, 1);
+
+te_al = spl0 * te_dg; te_ar = spl1 * te_dg;
+!te_pos ? ( te_al = fL.te_mf(te_al); te_ar = fR.te_mf(te_ar); );
+pwr_in(te_al, te_ar); te_al = pwr_l; te_ar = pwr_r;
+os_gate();
+os_chg ? ( te_rxl = -1; te_fs = srate * os_f; te_inc = te_rx >= srate ? 1 : te_rx / te_fs; te_bw = min(max(2 - 2 * te_rx / srate, 0), 1); te_bset(tan($pi * min(0.45 * te_rx, 0.45 * te_fs) / te_fs)); cL.te_chclr(); cR.te_chclr(); uA.os_clr(); uB.os_clr(); dA.os_clr(); dB.os_clr(); te_ph = 0; );
+uA.os_up(te_al); uB.os_up(te_ar);
+os_f == 1 ? (
+  te_clock(); te_yl = cL.te_ch(uA.s0); te_yr = cR.te_ch(uB.s0);
+) : os_f == 2 ? (
+  te_clock(); te_p0 = cL.te_ch(uA.s0); te_q0 = cR.te_ch(uB.s0);
+  te_clock(); te_pp1 = cL.te_ch(uA.s1); te_q1 = cR.te_ch(uB.s1);
+  te_yl = dA.os_dn(te_p0, te_pp1, 0, 0); te_yr = dB.os_dn(te_q0, te_q1, 0, 0);
+) : (
+  te_clock(); te_p0 = cL.te_ch(uA.s0); te_q0 = cR.te_ch(uB.s0);
+  te_clock(); te_pp1 = cL.te_ch(uA.s1); te_q1 = cR.te_ch(uB.s1);
+  te_clock(); te_pp2 = cL.te_ch(uA.s2); te_q2 = cR.te_ch(uB.s2);
+  te_clock(); te_pp3 = cL.te_ch(uA.s3); te_q3 = cR.te_ch(uB.s3);
+  te_yl = dA.os_dn(te_p0, te_pp1, te_pp2, te_pp3); te_yr = dB.os_dn(te_q0, te_q1, te_q2, te_q3);
+);
+te_yl *= te_pc; te_yr *= te_pc;
+pwr_out(te_yl, te_yr); te_yl = pwr_l; te_yr = pwr_r;
+te_pos ? ( te_yl = fL.te_mf(te_yl); te_yr = fR.te_mf(te_yr); );
+te_dyl = te_yl - te_dxl + te_dcr * te_dyl; te_dxl = te_yl; te_yl = te_dyl;
+te_dyr = te_yr - te_dxr + te_dcr * te_dyr; te_dxr = te_yr; te_yr = te_dyr;
+te_pg < 1 ? ( te_q = te_pg * te_pg * (3 - 2 * te_pg); te_yl *= te_q; te_yr *= te_q; );
+te_rd = (te_dw - pdc_delay) & (TE_DN - 1);
+te_xl = TE_DRY[te_rd]; te_xr = TE_DRY[TE_DN + te_rd];
+te_dw = (te_dw + 1) & (TE_DN - 1);
+te_yl = te_xl + (te_yl - te_xl) * te_mx; te_yr = te_xr + (te_yr - te_xr) * te_mx;
+os_g < 1 ? ( te_yl *= os_g; te_yr *= os_g; );
+te_yl = ostL.ost_band(te_yl) * te_og; te_yr = ostR.ost_band(te_yr) * te_og;
+ost_out(te_yl, te_yr);
+te_yl = max(-4, min(4, ost_l)); te_yr = max(-4, min(4, ost_r));
+spl0 = abs(te_yl) < 0.00000000000000000001 ? 0 : te_yl;
+spl1 = abs(te_yr) < 0.00000000000000000001 ? 0 : te_yr;
+rs_f < 1 ? ( rs_f = min(rs_f + rs_c, 1); spl0 *= rs_f * rs_f * (3 - 2 * rs_f); spl1 *= rs_f * rs_f * (3 - 2 * rs_f); );
+by_out();
+te_pk_d = max(te_pk_d, max(abs(spl0), abs(spl1)));
+te_ol += spl0 * spl0; te_or += spl1 * spl1; te_on += 1;
+
+@gfx 900 355
+ui_begin(900, 355);
+v5_begin();
+v5p_use(0);
+TF = 0x8CCF98; TK = 0x7ABD87; TI = 0x1A2A1F;
+TB = 0x2C1E33; TKF = ui_mix(TB, 0, 0.30); TKH = ui_mix(TB, 0, 0.12); TKT = ui_mix(TKF, 0xFFFFFF, 0.08);
+TA = 0xF4D2E2; TEH = 0x1A1420; TC = 0xD8346E; TS = 0x6A3A8A; TG = 0xF08AB4; TM = 0xC4F2CC;
+TWL = 0x1A1620; TCAP = 0xEEF5EC;
+v5_led = 0xFF4A86;
+sc != te_fsc ? (
+  te_fsc = sc;
+  te_kt = ui_fitfont(8, 16 * sc) / (16 * sc);
+  te_f6 = ui_fitfont(6, 26 * sc);
+);
+function te_ft(px) ( gfx_setfont(8, "Trebuchet MS", px * te_kt * sc, 'b'); );
+function te_tl(x, cy, s) local(tw, th) ( gfx_measurestr(s, tw, th); gfx_x = x * sc; gfx_y = cy * sc - th * 0.5; gfx_drawstr(s); );
+function te_tw(s) local(tw, th) ( gfx_measurestr(s, tw, th); tw / sc; );
+function te_grad(x, y, w, h, c1, c2) local(r1, g1, b1, r2, g2, b2, x0, y0, x1, y1) (
+  r1 = ((c1 >> 16) & 255) / 255; g1 = ((c1 >> 8) & 255) / 255; b1 = (c1 & 255) / 255;
+  r2 = ((c2 >> 16) & 255) / 255; g2 = ((c2 >> 8) & 255) / 255; b2 = (c2 & 255) / 255;
+  x0 = floor(x * sc + 0.5); y0 = floor(y * sc + 0.5); x1 = floor((x + w) * sc + 0.5); y1 = floor((y + h) * sc + 0.5);
+  x1 > x0 && y1 > y0 ? gfx_gradrect(x0, y0, x1 - x0, y1 - y0, r1, g1, b1, 1, 0, 0, 0, 0, (r2 - r1) / (y1 - y0), (g2 - g1) / (y1 - y0), (b2 - b1) / (y1 - y0), 0);
+);
+function te_rivet(x, y) ( ui_cola(0, 0.35); v5_d(x + 1, y + 1.5, 4); ui_col(0x5E7A64); v5_d(x, y, 4); ui_col(0xC8DCCB); v5_d(x - 0.8, y - 0.8, 2.4); );
+function te_cham(x, y, w, h, d, f, face) (
+  ui_cola(0xFFFFFF, 0.18); v5_r(x, y + h, w + 1, 1); v5_r(x + w, y, 1, h);
+  ui_col(ui_mix(f, 0, 0.30)); v5_q(x, y, x + w, y, x + w - d, y + d, x + d, y + d);
+  ui_col(ui_mix(f, 0, 0.20)); v5_q(x, y, x + d, y + d, x + d, y + h - d, x, y + h);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.10)); v5_q(x + w, y, x + w, y + h, x + w - d, y + h - d, x + w - d, y + d);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.22)); v5_q(x, y + h, x + d, y + h - d, x + w - d, y + h - d, x + w, y + h);
+  ui_col(face); v5_r(x + d, y + d, w - 2 * d, h - 2 * d);
+);
+function te_plate(x, y, w, h, ttl, rc) (
+  te_cham(x, y, w, h, 3, TF, TK);
+  te_ft(18); ui_col(TI); te_tl(x + 16, y + 21, ttl);
+  ui_col(rc); v5_r(x + 16, y + 33, te_tw(ttl), 3);
+);
+function te_dwell(x, y, w, h) local(j) (
+  ui_cola(0xFFFFFF, 0.2); v5_r(x, y + h, w + 1, 1.5); v5_r(x + w, y, 1.5, h + 1);
+  ui_col(TWL); v5_rr(x, y, w, h, 3);
+  j = 0; loop(4, ui_cola(0, 0.22 - j * 0.05); v5_r(x + 1, y + 1 + j, w - 2, 1); v5_r(x + 1 + j, y + 2 + j, 1, h - 3 - j); j += 1; );
+);
+function te_marks(cx, cy, r, ink) local(i, t) (
+  ui_col(ink); i = 0;
+  loop(2, t = -0.75 * $pi + i * 1.5 * $pi; v5_sd(cx + sin(t) * (r + 5), cy - cos(t) * (r + 5), 1.7); i += 1; );
+);
+function te_hz(f, s) local(r) ( r = floor(f / 10 + 0.5); f >= 1000 ? sprintf(s, f >= 9950 && r % 10 == 0 ? "%.1f kHz" : "%.2f kHz", r / 100) : sprintf(s, "%d Hz", floor(f + 0.5)); s; );
+function te_val(idx, fmt) (
+  idx == 2 ? sprintf(#te_vs, "%.1f bits", te_bits) :
+  idx == 5 ? te_hz(te_rate, #te_vs) :
+  idx == 11 ? te_hz(te_cut, #te_vs) :
+  idx == 1 ? sprintf(#te_vs, "+%.1f dB", te_drv) :
+  idx == 14 ? sprintf(#te_vs, "%+.1f dB", te_out) :
+  sprintf(#te_vs, fmt, slider(idx));
+  #te_vs;
+);
+function te_dial(cx, cy, r, idx, lo, hi, def, lg, cap, pc, ink, ly, fmt) local(n, k, e, x0, y0, w0) (
+  n = v5_ctl(idx, lo, hi, def, lg, v5_hitc(cx, cy, r + 8), 0, 200);
+  k = n + (v5_act ? 2 : 0);
+  te_ckr || k != TECK[idx] ? (
+    TECK[idx] = k;
+    e = r + 13; x0 = floor((cx - e) * sc); y0 = floor((cy - e) * sc); w0 = ceil((cx + e) * sc) - x0;
+    gfx_dest = 120; gfx_a = 1; gfx_mode = 2; gfx_blit(119, 1, 0, x0, y0, w0, w0, x0, y0, w0, w0); gfx_mode = 0;
+    te_marks(cx, cy, r, ink);
+    v5_deskc(cx, cy, r, n, cap, pc, 0);
+    v5_act ? ( ui_cola(0xFFFFFF, 0.3); v5_arc(cx, cy, r + 1.5, -$pi, $pi, 1); );
+    gfx_dest = -1; gfx_a = 1; gfx_mode = 2; gfx_blit(120, 1, 0, x0, y0, w0, w0, x0, y0, w0, w0); gfx_mode = 0;
+  );
+  v5_act ? ( te_hon = 1; te_hx = cx; te_hy = ly; strcpy(#te_hv, te_val(idx, fmt)); );
+);
+function te_rk(x, y, w, h, on, lg, led) local(gx, hv) (
+  hv = v5_hit(x, y, w, h);
+  ui_col(0x050606); v5_rr(x - 1, y - 1, w + 2, h + 2, 3);
+  ui_col(hv ? TKH : TKF); v5_rr(x, y, w, h, 3);
+  ui_cola(0, 0.45); v5_r(x + 1, y + 1, w - 2, 2); v5_r(x + 1, y + 1, 2, h - 2);
+  ui_cola(0xFFFFFF, 0.07); v5_r(x + 2, y + h - 1, w - 3, 1);
+  gx = x + 7;
+  ui_col(0x050606); v5_rr(gx, y + 5, 7, h - 10, 3.5);
+  on ? ( ui_cola(led, 0.25); v5_rr(gx - 3, y + 3, 13, h - 6, 5); ui_col(led); v5_rr(gx + 2, y + 6, 3, h - 12, 1.5); )
+     : ( ui_col(ui_mix(led, 0x0A0B0B, 0.75)); v5_rr(gx + 2, y + 6, 3, h - 12, 1.5); );
+  te_ft(14.5); ui_col(on ? 0xF6F2F6 : 0xA8A2AC); v5_t((gx + 11 + x + w - 4) * 0.5, y + h * 0.5 + 0.5, lg);
+);
+function te_tog(x, y, w, h, idx, lg, led) local(on) ( on = v5_toggle(idx, v5_hit(x, y, w, h)); te_rk(x, y, w, h, on, lg, led); on; );
+function te_lbl(cx, ly, lbl, ink, px) ( te_ft(px); ui_col(ink); v5_t(cx, ly, lbl); );
+function te_glass(x, y, w, h) local(c0, c1, c2) (
+  ui_col(0x050606); v5_rr(x - 6, y - 6, w + 12, h + 12, 5);
+  ui_col(0x1A1C1D); v5_rr(x - 3, y - 3, w + 6, h + 6, 3);
+  c0 = ui_mix(0xA8BCA4, 0xDCE8D4, 0.44); c1 = 0xDCE8D4; c2 = ui_mix(0xA8BCA4, 0xDCE8D4, 0.16);
+  te_grad(x, y, w, h * 0.4, c0, c1); te_grad(x, y + h * 0.4, w, h * 0.6, c1, c2);
+  ui_cola(0, 0.22); v5_r(x, y, w, 2); v5_r(x, y + 2, 2, h - 2);
+);
+function te_rbox(cx, y, w, s) local(x) (
+  x = cx - w / 2;
+  ui_cola(0xFFFFFF, 0.25); v5_r(x - 2, y + 28, w + 4, 1.5); v5_r(x + w + 1, y - 2, 1.5, 31);
+  ui_col(0x101412); v5_rr(x - 2, y - 2, w + 4, 32, 3);
+  te_grad(x, y, w, 28, 0xCFE0CC, 0xE4EEDD);
+  ui_cola(0, 0.25); v5_r(x, y, w, 2); v5_r(x, y + 2, 2, 26);
+  v5_lcdfit(s, 22, w - 10, 12); ui_col(0x16201A); v5_t(cx, y + 14.5, s);
+);
+function te_rboxc(id, v, cx, y, w, s) local(x0, y0, w0, h0) (
+  te_ckr || v != TECK[100 + id] ? (
+    TECK[100 + id] = v;
+    x0 = floor((cx - w / 2 - 3) * sc); y0 = floor((y - 3) * sc); w0 = ceil((cx + w / 2 + 4) * sc) - x0; h0 = ceil((y + 31) * sc) - y0;
+    gfx_dest = 120; gfx_a = 1; gfx_mode = 2; gfx_blit(119, 1, 0, x0, y0, w0, h0, x0, y0, w0, h0); gfx_mode = 0;
+    te_rbox(cx, y, w, s);
+    gfx_dest = -1; gfx_a = 1; gfx_mode = 2; gfx_blit(120, 1, 0, x0, y0, w0, h0, x0, y0, w0, h0); gfx_mode = 0;
+  );
+);
+function te_menu(x, y, w, h, s) local(hv) (
+  hv = v5_hit(x, y, w, h);
+  ui_cola(0xFFFFFF, 0.25); v5_r(x, y + h, w + 1, 1.5); v5_r(x + w, y, 1.5, h + 1);
+  ui_col(hv ? 0x241E2A : TWL); v5_rr(x, y, w, h, 3);
+  ui_cola(0, 0.35); v5_r(x + 1, y + 1, w - 2, 2); v5_r(x + 1, y + 1, 2, h - 2);
+  te_ft(14.5); ui_col(0xEEE6F0); v5_t(x + (w - 14) / 2, y + h / 2 + 0.5, s);
+  ui_col(TG); v5_q(x + w - 18, y + h / 2 - 3, x + w - 8, y + h / 2 - 3, x + w - 13, y + h / 2 + 3, x + w - 13, y + h / 2 + 3);
+  v5_pr && v5_drag == 0 && hv;
+);
+function te_arrkey(x, y, w, h, dir) local(cx, cy) (
+  v5_keycap(x, y, w, h, 0, TKF, TKT, v5_cr, "", -1);
+  cx = x + w / 2; cy = y + h * 0.40; ui_col(v5_cr);
+  dir < 0 ? gfx_triangle((cx - 5.5) * sc, cy * sc, (cx + 3.5) * sc, (cy - 5.5) * sc, (cx + 3.5) * sc, (cy + 5.5) * sc)
+          : gfx_triangle((cx + 5.5) * sc, cy * sc, (cx - 3.5) * sc, (cy - 5.5) * sc, (cx - 3.5) * sc, (cy + 5.5) * sc);
+);
+function te_preset(x, y, w, cur) local(n, sel, open, gx, i) (
+  n = pk_pcount(#te_pm); sel = 0; open = 0;
+  v5_pr && v5_drag == 0 && v5_hit(x + 76, y, 42, 26) ? ( sel = cur <= 1 || cur > n ? n : cur - 1; v5_drag = -1; );
+  v5_pr && v5_drag == 0 && v5_hit(x + 122, y, 42, 26) ? ( sel = cur >= n || cur < 1 ? 1 : cur + 1; v5_drag = -1; );
+  v5_pr && v5_drag == 0 && v5_hit(x, y, 72, 26) ? ( open = 1; v5_drag = -1; );
+  v5_keycap(x, y, 72, 26, 0, TKF, TKT, v5_cr, "", -1);
+  te_ft(13); te_tw("PRESETS") > 62 ? te_ft(13 * 62 / te_tw("PRESETS")); ui_col(v5_cr); v5_t(x + 36, y + 11.5, "PRESETS");
+  te_arrkey(x + 76, y, 42, 26, -1); te_arrkey(x + 122, y, 42, 26, 1);
+  gx = x + 174; te_glass(gx, y + 2, w - 174, 22);
+  cur >= 1 && cur <= n ? pk_pitem(#te_pm, cur, #te_pl) : strcpy(#te_pl, "--");
+  v5_lcdfit(#te_pl, 16, w - 174 - 16, 12); ui_col(0x16201A); te_tl(gx + 8, y + 13.5, #te_pl);
+  v5_pr && v5_drag == 0 && v5_hit(gx, y + 2, w - 174, 22) ? ( open = 1; v5_drag = -1; );
+  open ? (
+    strcpy(#te_pmm, ""); i = 1;
+    loop(n, i == cur ? strcat(#te_pmm, "!"); strcat(#te_pmm, pk_pitem(#te_pm, i, #te_pt)); strcat(#te_pmm, "|"); i += 1; );
+    gfx_x = gx * sc; gfx_y = (y + 30) * sc; i = gfx_showmenu(#te_pmm); i > 0 && i <= n ? sel = i;
+  );
+  sel;
+);
+function te_sml(x, y) local(i, cur, on) (
+  cur = ui_sz == 1 ? 0 : ui_sz == 2 ? 2 : 1;
+  ui_col(ui_mix(TB, 0, 0.7)); v5_rr(x - 2, y - 2, 84, 22, 3);
+  i = 0; loop(4, on = i < 3 ? i == cur : ui_help_open;
+    v5_pr && v5_drag == 0 && v5_hit(x + i * 20, y, 20, 18) ? (
+      i == 0 ? ui_sz = 1 : i == 1 ? ui_sz = 0 : i == 2 ? ui_sz = 2 : ( ui_help_open = 1; ui_help_new = 1; );
+      v5_drag = -1; on = 1;
+    );
+    ui_col(on ? 0xF0A030 : TKF); v5_r(x + i * 20 + (i > 0), y, 20 - (i > 0), 18);
+    on ? ( ui_cola(0xFFF0C8, 0.3); v5_r(x + i * 20 + 2, y + 2, 16, 14); );
+    te_ft(11); ui_col(on ? 0x3A2408 : v5_cr); v5_t(x + i * 20 + 10, y + 9, i == 0 ? "S" : i == 1 ? "M" : i == 2 ? "L" : "?");
+    i += 1; );
+);
+function te_vuface(x, y, w, h) (
+  ui_cola(0, 0.16); v5_r(x - 9, y - 9, w + 18, h + 18);
+  ui_cola(0, 0.22); v5_r(x - 9, y - 9, w + 18, 3); v5_r(x - 9, y - 6, 3, h + 15);
+  ui_cola(0xFFFFFF, 0.3); v5_r(x - 9, y + h + 7, w + 18, 2); v5_r(x + w + 7, y - 9, 2, h + 16);
+  ui_col(0x0C0C0C); v5_rr(x - 3, y - 3, w + 6, h + 6, 5);
+);
+function te_vu(x, y, w, h, vdb, pkl, lbl) instance(vpos, vvel, vlt) local(fx, fy, fw, fh, rad, px, py, i, t, a, s, c, ang0, ang1, dt) (
+  ui_vu_dim = te_byp >= 0.5;
+  ui_spill((x - 3) * sc, (y - 3) * sc, (w + 6) * sc, (h + 6) * sc, 1);
+  ui_col(0x0C0C0C); v5_rr(x - 3, y - 3, w + 6, h + 6, 5);
+  fx = x + 3; fy = y + 3; fw = w - 6; fh = h - 6;
+  ui_glow(floor(fx * sc), floor(fy * sc), fw * sc, fh * sc, 1);
+  rad = min(w * 0.5, h * 0.95); px = fx + fw / 2; py = fy + fh + rad * 0.12;
+  ang0 = -0.72; ang1 = 1.44;
+  ui_col(0x1A1A1C); v5_arc(px, py, rad * 0.78, ang0, ang0 + ang1 * 0.72, 1.2);
+  ui_col(0xB8322A); v5_arc(px, py, rad * 0.8, ang0 + ang1 * 0.72, ang0 + ang1, 2.6);
+  te_ft(11); i = 0;
+  loop(8, t = i == 0 ? 0 : i == 1 ? 0.2 : i == 2 ? 0.36 : i == 3 ? 0.5 : i == 4 ? 0.62 : i == 5 ? 0.72 : i == 6 ? 0.86 : 1;
+    a = ang0 + ang1 * t; c = t > 0.72 ? 0xB8322A : 0x1A1A1C;
+    ui_col(c); v5_sd(px + sin(a) * rad * 0.86, py - cos(a) * rad * 0.86, i == 5 ? 1.8 : 1.3);
+    (i == 0 || i == 1 || i == 3 || i == 5 || i == 7) ? (
+      s = i == 0 ? "20" : i == 1 ? "10" : i == 3 ? "5" : i == 5 ? "0" : "3";
+      v5_t(px + sin(a) * rad * 1.0, py - cos(a) * rad * 1.0, s); );
+    i += 1; );
+  te_ft(13); ui_col(0x1A1A1C); v5_t(px, fy + fh - 21, lbl);
+  t = vdb <= -20 ? 0 : vdb <= -10 ? (vdb + 20) * 0.02 : vdb <= -7 ? 0.2 + (vdb + 10) * 0.16 / 3 : vdb <= -5 ? 0.36 + (vdb + 7) * 0.07 :
+      vdb <= -3 ? 0.5 + (vdb + 5) * 0.06 : vdb <= 0 ? 0.62 + (vdb + 3) * 0.1 / 3 : 0.72 + vdb * 0.28 / 3;
+  t = min(max(t, -0.05), 1.05);
+  dt = min(max(time_precise() - vlt, 0.001), 0.05); vlt = time_precise();
+  vvel += (160 * (t - vpos) - 18 * vvel) * dt; vpos = min(max(vpos + vvel * dt, -0.06), 1.06);
+  a = ang0 + ang1 * vpos;
+  ui_cola(0x5A3A10, 0.25); v5_ln(px + 1.5, py + 1.5, px + 1.5 + sin(a) * rad * 0.92, py + 1.5 - cos(a) * rad * 0.92, 1.2);
+  ui_col(0x151515); v5_ln(px, py, px + sin(a) * rad * 0.92, py - cos(a) * rad * 0.92, 1.3);
+  ui_col(0x1A1A1C); v5_rr(fx + fw / 2 - 18, fy + fh - 9, 36, 9, 2);
+  ui_col(0x050506); v5_sd(fx + fw - 8, fy + 8, 4.2);
+  ui_col(pkl ? 0xFF3A2A : 0x5A1410); v5_sd(fx + fw - 8, fy + 8, 3);
+  pkl ? ( ui_cola(0xFF3A2A, 0.25); v5_d(fx + fw - 8, fy + 8, 6); );
+);
+
+TECK = 7000000;
+te_bk = gfx_w != te_bw2 || gfx_h != te_bh || sc != te_bs;
+te_bk ? (
+  te_bw2 = gfx_w; te_bh = gfx_h; te_bs = sc;
+  gfx_setimgdim(119, 0, 0); gfx_setimgdim(119, gfx_w, gfx_h); gfx_dest = 119; gfx_a = 1; gfx_mode = 0;
+  ui_col(ui_mix(TF, 0, 0.3)); gfx_rect(0, 0, gfx_w, gfx_h);
+  te_grad(0, 0, 900, 355, ui_mix(TF, 0xFFFFFF, 0.22), ui_mix(TF, 0, 0.22));
+  ui_cola(0xFFFFFF, 0.2); v5_r(0, 0, 900, 1.5); v5_r(0, 0, 1.5, 355);
+  ui_cola(0, 0.3); v5_r(0, 352, 900, 3); v5_r(897, 0, 3, 355);
+  te_rivet(8, 8); te_rivet(892, 8); te_rivet(8, 347); te_rivet(892, 347);
+
+  ui_col(TB); v5_r(16, 16, 868, 38);
+  ui_col(0x050606); v5_d(44, 35, 17); ui_col(v5_cr); v5_d(44, 35, 15); ui_col(TB); v5_d(44, 35, 13);
+  te_ft(10); ui_col(0xF4F6F8); ui_ctext(44 * sc, 35 * sc, "GFX");
+  gfx_setfont(6, "Trebuchet MS", te_f6, 'b'); ui_col(v5_cr); te_tl(70, 35, "TEES"); te_sx = 70 + te_tw("TEES") + 10;
+  te_ft(13); ui_col(ui_mix(v5_cr, TB, 0.2)); te_tl(te_sx, 37, "BIT CRUSHER"); te_sx += te_tw("BIT CRUSHER");
+  te_ft(12); ui_col(ui_mix(v5_cr, TB, 0.45)); te_tl(te_sx + 6, 40, "v5"); te_sx += 6 + te_tw("v5") + 14;
+  v5_stripes(te_sx, 16, 54, TC, TG, TM);
+  ui_col(0x050606); v5_r(16, 54, 868, 2);
+
+  te_plate(16, 64, 210, 275, "QUANTISE", TC);
+  te_plate(234, 64, 290, 275, "RESAMPLE", TS);
+  te_plate(532, 64, 180, 275, "FILTER", 0x2A8A7A);
+  te_cham(720, 64, 164, 275, 3, TF, TK);
+  te_lbl(84, 209, "BITS", TI, 16);
+  te_lbl(178, 189, "DRIVE", TI, 16); te_lbl(178, 275, "DITHER", TI, 16);
+  te_lbl(320, 222, "RATE", TI, 16);
+  te_lbl(456, 189, "JITTER", TI, 16);
+  te_lbl(590, 254, "CUTOFF", TI, 16); te_lbl(670, 254, "RESO", TI, 16);
+  te_vuface(736, 84, 132, 66);
+  te_dwell(728, 170, 148, 161);
+  te_ft(15); ui_col(0xE6E0EA); v5_t(802, 189, "OUTPUT");
+  te_lbl(766, 252, "MIX", 0xE6E0EA, 14); te_lbl(838, 252, "OUT", 0xE6E0EA, 14);
+  te_lbl(766, 315, "SAT", 0xE6E0EA, 14); te_lbl(838, 315, "DRIFT", 0xE6E0EA, 14);
+  gfx_dest = -1;
+);
+te_ckr = te_bk;
+te_bk ? ( gfx_setimgdim(120, 0, 0); gfx_setimgdim(120, gfx_w, gfx_h); gfx_dest = 120; gfx_x = 0; gfx_y = 0; gfx_a = 1; gfx_mode = 2; gfx_blit(119, 1, 0); gfx_mode = 0; gfx_dest = -1; );
+gfx_x = 0; gfx_y = 0; gfx_a = 1; gfx_mode = 2; gfx_blit(120, 1, 0); gfx_mode = 0;
+
+te_hon = 0;
+te_dial(84, 158, 32, 2, 1, 24, 12, 0, TC, 0xF6EEF2, TI, 209, "");
+sprintf(#te_rb, "%.1f BIT", te_bits); te_rboxc(1, floor(te_bits * 10 + 0.5), 84, 226, 104, #te_rb);
+te_dial(178, 150, 20, 1, 0, 36, 0, 0, TCAP, TS, TI, 189, "");
+te_dial(178, 236, 20, 3, 0, 100, 0, 0, TCAP, TS, TI, 275, "%d %%");
+te_tog(32, 290, 104, 26, 4, "MID-RISE", v5_led);
+
+te_dial(320, 160, 40, 5, 110, 48000, 22050, 1, TS, 0xF6EEF2, TI, 222, "");
+te_hz(te_rate, #te_rb2); te_rboxc(2, floor(te_rate / 10 + 0.5), 320, 240, 124, #te_rb2);
+te_dial(456, 150, 20, 6, 0, 100, 0, 0, TCAP, TC, TI, 189, "%d %%");
+te_tog(398, 226, 110, 26, 7, "ANTI-ALIAS", v5_led);
+te_tog(398, 262, 110, 26, 8, "SMOOTH", v5_led);
+
+te_ftyp < 0.5 ? strcpy(#te_ty, "OFF") : te_ftyp < 1.5 ? strcpy(#te_ty, "LOW PASS") : te_ftyp < 2.5 ? strcpy(#te_ty, "BAND PASS") : te_ftyp < 3.5 ? strcpy(#te_ty, "HIGH PASS") : strcpy(#te_ty, "NOTCH");
+te_menu(548, 112, 148, 28, #te_ty) ? (
+  v5_drag = -1;
+  sprintf(#te_mm, "%sOff|%sLow pass|%sBand pass|%sHigh pass|%sNotch", te_ftyp < 0.5 ? "!" : "", te_ftyp >= 0.5 && te_ftyp < 1.5 ? "!" : "", te_ftyp >= 1.5 && te_ftyp < 2.5 ? "!" : "", te_ftyp >= 2.5 && te_ftyp < 3.5 ? "!" : "", te_ftyp >= 3.5 ? "!" : "");
+  gfx_x = 548 * sc; gfx_y = 142 * sc; te_mi = gfx_showmenu(#te_mm);
+  te_mi > 0 ? ( te_ftyp = te_mi - 1; ui_auto(9); );
+);
+te_tog(628, 72, 68, 24, 10, "POST", v5_led);
+te_dial(590, 206, 28, 11, 22, 22000, 2200, 1, TCAP, 0x2A8A7A, TI, 254, "");
+te_dial(670, 206, 20, 12, 0, 100, 30, 0, 0x2A8A7A, 0xF6EEF2, TI, 254, "%d %%");
+te_hz(te_cut, #te_rb3); te_rboxc(3, floor(te_cut + 0.5), 630, 278, 128, #te_rb3);
+te_ftyp < 0.5 ? ( ui_cola(TK, 0.5); v5_r(552, 176, 152, 132); );
+
+te_dial(766, 222, 17, 13, 0, 100, 100, 0, 0x2E2834, 0xF6EEF2, 0xE6E0EA, 252, "%d %%");
+te_dial(838, 222, 17, 14, -24, 12, 0, 0, 0x2E2834, 0xF6EEF2, 0xE6E0EA, 252, "");
+te_dial(766, 288, 14, 15, 0, 100, 15, 0, 0x2E2834, 0xF6EEF2, 0xE6E0EA, 315, "%d %%");
+te_dial(838, 288, 14, 16, 0, 100, 50, 0, 0x2E2834, 0xF6EEF2, 0xE6E0EA, 315, "%d %%");
+
+te_ovr = max(te_olv_d, te_orv_d); te_olv_d = te_orv_d = 0;
+te_opk = te_pk_d; te_pk_d = 0;
+te_opk > 0.891 ? te_pkt = time_precise();
+v5_pr && v5_drag == 0 && v5_hit(736, 84, 132, 66) ? ( te_pkt = 0; v5_drag = -1; );
+vuO.te_vu(736, 84, 132, 66, 20 * log10(max(te_ovr, 0.0000001)) + 18, time_precise() - te_pkt < 1.2, "VU");
+
+prs_cur_d > 0 ? ( pr_cur = prs_cur_d; prs_cur_d = 0; );
+te_k = te_preset(362, 22, 284, pr_cur);
+te_k > 0 ? ( prs_dirty = te_k; pr_cur = te_k; );
+by_keywh(654, 22, 76, 28, 18, 7);
+os_key(768, 25, 17, TA, 16);
+te_sml(802, 27);
+
+te_hon ? (
+  te_ft(16); te_hw = te_tw(#te_hv);
+  ui_col(TEH); v5_rr(te_hx - te_hw / 2 - 6, te_hy - 11, te_hw + 12, 22, 3);
+  ui_col(TA); v5_t(te_hx, te_hy, #te_hv);
+);
+mouse_wheel = 0;
+pk_end();
+ui_help_xh = 262;
+ui_name_keys(); ui_help(); prev_down = mdown;
+ui_help_open ? ( mouse_x = ui_mx; mouse_y = ui_my; pwr_panel(ui_help_cx + 30 * ui_help_s, ui_help_cy + 118 * ui_help_s, ui_help_s, 15, ui_help_clk, ui_mw); );
+ui_help_open ? ( psw_gt = psw_row(ui_help_cx + ui_help_cw * 0.5, ui_help_cy + 290 * ui_help_s, ui_help_s, 15, ui_help_clk, psw_view >= 0.5); psw_gt >= 0 ? ( psw_view = psw_gt; psw_allg(psw_gt); slider_automate(psw_view); ); );
+mouse_wheel = 0;
