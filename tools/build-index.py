@@ -86,16 +86,26 @@ def parts(src, tracked):
         if lost:
             sys.exit(f'Not on the website\'s V5 page: {", ".join(lost)}')
         sysname = 'GFX V5 system files'
-        pk = {f: effect_pkg(os.path.join(src, f), f, f'Effects/{fold[f]}/{f}', 'V5', sysname) for f in units}
-        for p in pk.values():
-            p['about'] += ' Needs REAPER 6.74 or newer.'
-        pk[sysname] = dict(
-            type='effect', category='V5', desc=f'{sysname} (install this first: every GFX V5 plug-in needs them)',
+        pk = {sysname: dict(
+            type='effect', category=m.SYS_DIR, flat=True,
+            desc=f'{sysname} (install this first: every GFX V5 plug-in needs them)',
             about='The shared engine and panel files (.jsfx-inc) that every GFX V5 plug-in imports. Install once.',
-            files=[(os.path.join(src, f), f'Effects/{m.SYS_DIR}/{f}', False) for f in incs])
-        return [('V5/', 'GFX V5', 'V5', pk, sysname,
+            files=[(os.path.join(src, f), f'Effects/{m.SYS_DIR}/{f}', False) for f in incs])}
+        for g, items in m.groups():
+            for _, _, f in sorted(items, key=lambda t: t[2]):
+                if f in units:
+                    p = effect_pkg(os.path.join(src, f), f, f'Effects/{g}/{f}', g, sysname)
+                    p['flat'] = True
+                    p['about'] += f' In the {m.SETS["sets"][m.SET_OF[f]]["name"]} download set. Needs REAPER 6.74 or newer.'
+                    pk[f] = p
+        scan = os.path.join(os.path.dirname(src), 'Scripts', m.SCAN)
+        pk[m.SCAN[:-4]] = dict(type='script', category='Scripts', desc=m.SCAN[:-4],
+                               about='Builds the sample library for the GFX V5 Drum Sampler. A GFX ReaScript (Actions list).',
+                               files=[(scan, f'Scripts/{m.SCAN}', True)])
+        return [('V5/', 'GFX V5', m.SYS_DIR, pk, sysname,
                  'GFX V5: the V4 range and the Lab in one collection, free JSFX plug-ins for REAPER by JGWizrad. '
-                 'Install "GFX V5 system files" first, then any plug-ins you like (or Install all packages). Needs '
+                 'Install "GFX V5 system files" first, then any plug-ins you like: each group is its own category, so '
+                 'type a group name in the filter to install one group (or Install all packages). Needs '
                  'REAPER 6.74 or newer. It sits beside GFX V4 (index.xml) and the earlier versions without touching '
                  'them. gardenfx.uk/v5',
                  ['V5/'])]
