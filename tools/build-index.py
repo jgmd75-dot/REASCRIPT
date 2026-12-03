@@ -98,7 +98,10 @@ def parts(src, tracked):
                     p['flat'] = True
                     p['about'] += f' In the {m.SETS["sets"][m.SET_OF[f]]["name"]} download set. Needs REAPER 6.74 or newer.'
                     pk[f] = p
-        scan = os.path.join(os.path.dirname(src), 'Scripts', m.SCAN)
+        lab = os.path.dirname(src)
+        add_scripts(pk, lab, [os.path.join('Scripts', f) for f in os.listdir(os.path.join(lab, 'Scripts')) if f.endswith('.lua')])
+        pk.pop(m.SCAN, None)
+        scan = os.path.join(lab, 'Scripts', m.SCAN)
         pk[m.SCAN[:-4]] = dict(type='script', category='Scripts', desc=m.SCAN[:-4],
                                about='Builds the sample library for the GFX V5 Drum Sampler. A GFX ReaScript (Actions list).',
                                files=[(scan, f'Scripts/{m.SCAN}', True)])
