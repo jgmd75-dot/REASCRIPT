@@ -1,0 +1,679 @@
+desc:Nene [fast master] (GFX Lab)
+//tags: mastering master strip loudness compressor saturation equaliser tilt de-esser mid-side width limiter true peak
+//author: GardenFX
+// by JGWizrad / Garden FX (GFX)
+// Requires gfx-lab-ui, gfx-lab-panel, gfx-lab-os, gfx-lab-bypass, gfx-lab-sliders, gfx-lab-v5-parts (.jsfx-inc) in the same folder.
+
+slider17:psw_view=0<0,1,1{Panel only,Show all}>-Parameter sliders
+slider1:0<0,1,1{Off,On}>-Bypass
+slider2:0<0,12,0.1>-Loud (dB)
+slider3:20<0,100,1>-Warm (%)
+slider4:0<-4,4,0.1>-Tilt (dB, + = more low end)
+slider5:0<-3,3,0.1>-Bass (dB, 110 Hz shelf)
+slider6:0<-3,3,0.1>-Mid (dB, 1.1 kHz)
+slider7:0<-3,3,0.1>-High (dB, 6.6 kHz shelf)
+slider8:0<0,10,0.1>-Glue
+slider9:1<0,1,1{Off,On}>-Link
+slider10:0<0,10,0.1>-De-ess
+slider11:0<0,2,1{Off,220 Hz,330 Hz}>-Resonance cut low
+slider12:0<0,2,1{Off,3.3 kHz,6.6 kHz}>-Resonance cut high
+slider13:0<0,330,1>-Mono below (Hz, under 20 = off)
+slider14:100<0,200,1>-Width (%)
+slider15:1<0,2,1{-0.3 dBTP,-1.0 dBTP,-2.0 dBTP}>-Ceiling
+slider16:0<0,2,1{1x,2x,4x}>-Oversampling
+slider18:prs_sel=0<0,8,1{No preset,Init,Gentle Master,Loud Pop,Warm Rock,Open Acoustic,Club Low End,Streaming Safe,Vocal Forward}>-Preset
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+import gfx-lab-ui.jsfx-inc
+import gfx-lab-panel.jsfx-inc
+import gfx-lab-os.jsfx-inc
+import gfx-lab-bypass.jsfx-inc
+import gfx-lab-sliders.jsfx-inc
+import gfx-lab-v5-parts.jsfx-inc
+
+@init
+ext_gr_meter = 0;
+function psw_all(v) ( slider_show(262143, v); );
+function psw_allg(v) ( slider_show(262143, v); );
+#ui_man = "gfx-lab-nene";
+ext_noinit = 1;
+
+function ne_db(d) ( exp(d * 0.11512925464970228); );
+function ne_tc(ms, fs) ( 1 - exp(-1 / (max(ms, 0.005) * 0.001 * fs)); );
+function ne_th(x) ( x = max(-3, min(3, x)); x * (27 + x * x) / (27 + 9 * x * x); );
+
+COEF = 7000000;
+CEQ = COEF; CRS = COEF + 40; CDS = COEF + 70; CSC = COEF + 80; CMS = COEF + 90;
+function ne_bqc(c, t, f, gdb, q, fs) local(Ag, w, cw, sw, al, a0, sa) (
+  Ag = exp(gdb * 0.057564627324851); w = 2 * $pi * min(max(f, 5), fs * 0.45) / fs; cw = cos(w); sw = sin(w); al = sw / (2 * q);
+  t == 0 ? (
+    a0 = 1 + al / Ag;
+    c[0] = (1 + al * Ag) / a0; c[1] = -2 * cw / a0; c[2] = (1 - al * Ag) / a0; c[3] = -2 * cw / a0; c[4] = (1 - al / Ag) / a0;
+  ) : t == 1 ? (
+    sa = 2 * sqrt(Ag) * al; a0 = (Ag + 1) + (Ag - 1) * cw + sa;
+    c[0] = Ag * ((Ag + 1) - (Ag - 1) * cw + sa) / a0; c[1] = 2 * Ag * ((Ag - 1) - (Ag + 1) * cw) / a0; c[2] = Ag * ((Ag + 1) - (Ag - 1) * cw - sa) / a0;
+    c[3] = -2 * ((Ag - 1) + (Ag + 1) * cw) / a0; c[4] = ((Ag + 1) + (Ag - 1) * cw - sa) / a0;
+  ) : t == 2 ? (
+    sa = 2 * sqrt(Ag) * al; a0 = (Ag + 1) - (Ag - 1) * cw + sa;
+    c[0] = Ag * ((Ag + 1) + (Ag - 1) * cw + sa) / a0; c[1] = -2 * Ag * ((Ag - 1) + (Ag + 1) * cw) / a0; c[2] = Ag * ((Ag + 1) + (Ag - 1) * cw - sa) / a0;
+    c[3] = 2 * ((Ag - 1) - (Ag + 1) * cw) / a0; c[4] = ((Ag + 1) - (Ag - 1) * cw - sa) / a0;
+  ) : t == 3 ? (
+    a0 = 1 + al; c[0] = (1 - cw) * 0.5 / a0; c[1] = (1 - cw) / a0; c[2] = c[0]; c[3] = -2 * cw / a0; c[4] = (1 - al) / a0;
+  ) : (
+    a0 = 1 + al; c[0] = (1 + cw) * 0.5 / a0; c[1] = -(1 + cw) / a0; c[2] = c[0]; c[3] = -2 * cw / a0; c[4] = (1 - al) / a0;
+  );
+);
+function ne_bq(x, c) instance(z1, z2) local(y) ( y = c[0] * x + z1; z1 = c[1] * x - c[3] * y + z2; z2 = c[2] * x - c[4] * y; y; );
+function ne_bqz() instance(z1, z2) ( z1 = z2 = 0; );
+
+function ne_eq1(x) (
+  x = this.ta.ne_bq(x, CEQ); x = this.tb.ne_bq(x, CEQ + 5);
+  x = this.ba.ne_bq(x, CEQ + 10); x = this.mi.ne_bq(x, CEQ + 15); this.hi.ne_bq(x, CEQ + 20);
+);
+function ne_eq1z() ( this.ta.ne_bqz(); this.tb.ne_bqz(); this.ba.ne_bqz(); this.mi.ne_bqz(); this.hi.ne_bqz(); );
+function ne_rs1(x) (
+  x = this.ra.ne_bq(x, CRS); x = this.rb.ne_bq(x, CRS + 5); x = this.rc.ne_bq(x, CRS + 10); this.rd.ne_bq(x, CRS + 15);
+);
+function ne_rs1z() ( this.ra.ne_bqz(); this.rb.ne_bqz(); this.rc.ne_bqz(); this.rd.ne_bqz(); );
+
+function ne_knee(o) ( o <= -3 ? 0 : o >= 3 ? o * ne_slp : ne_slp * sqr(o + 3) / 12; );
+function ne_comp(l, r) local(cl, cr, eL, eR, zL, zR, zK, tL, tR, gl, gr) (
+  ne_cw > 0.00001 || ne_cwt > 0 ? (
+    cl = scL.ne_bq(l, CSC); cr = scR.ne_bq(r, CSC);
+    ne_msL += (cl * cl - ne_msL) * ne_rmk; ne_msR += (cr * cr - ne_msR) * ne_rmk;
+    eL = 10 * log10(ne_msL + 0.0000000001); eR = 10 * log10(ne_msR + 0.0000000001);
+    zL = ne_knee(eL - ne_thr); zR = ne_knee(eR - ne_thr); zK = max(zL, zR);
+    tL = zL + ne_lkm * (zK - zL); tR = zR + ne_lkm * (zK - zR);
+    ne_gL += (tL - ne_gL) * (tL > ne_gL ? ne_cat : ne_crl);
+    ne_gR += (tR - ne_gR) * (tR > ne_gR ? ne_cat : ne_crl);
+    ne_gro = max(ne_gro, max(ne_gL, ne_gR) * ne_cw);
+    gl = ne_db(ne_mku - ne_gL); gr = ne_db(ne_mku - ne_gR);
+    ne_cl = l + ne_cw * (l * gl - l); ne_cr = r + ne_cw * (r * gr - r);
+  ) : (
+    ne_gL = ne_gR = 0; ne_msL = ne_msR = 0;
+    ne_cl = l; ne_cr = r;
+  );
+);
+
+function ne_warm(x) instance(dx, dy) local(y, d, u) (
+  y = (ne_th(ne_wk * x + ne_wb) - ne_wr) * ne_wn;
+  d = ne_ww * (y - x);
+  u = d - dx + ne_dc * dy; dx = d; dy = u;
+  x + u;
+);
+function ne_warmz() instance(dx, dy) ( dx = dy = 0; );
+
+function ne_dess(l, r) local(al, ar, hl, hr, p, e, gr, g) (
+  ne_dsw > 0.00001 || ne_dswt > 0 ? (
+    al = dsL.ne_bq(l, CDS); ar = dsR.ne_bq(r, CDS); hl = l - al; hr = r - ar;
+    p = max(abs(hl), abs(hr));
+    ne_dse += (p - ne_dse) * (p > ne_dse ? ne_dsa : ne_dsr);
+    e = 20 * log10(ne_dse + 0.000000001);
+    gr = min(max((e - ne_dsth) * 0.6, 0), ne_dsdp);
+    ne_dso = max(ne_dso, gr * ne_dsw);
+    g = ne_db(-gr);
+    ne_dl = l + ne_dsw * (al + hl * g - l); ne_dr = r + ne_dsw * (ar + hr * g - r);
+  ) : (
+    ne_dse = 0; dsL.ne_bqz(); dsR.ne_bqz();
+    ne_dl = l; ne_dr = r;
+  );
+);
+
+LKA = 8100000; LAN = 1024; LMB = LKA + 2 * LAN; LBB = LMB + LAN;
+LCF = LKA + 6 * LAN; LXH = LCF + 256;
+function lm_coef() local(i, k, f, t, w, sm) (
+  i = 0; loop(3, f = (i + 1) * 0.25; sm = 0; k = 0;
+    loop(32, t = k - 15 - f; w = 0.42 + 0.5 * cos($pi * t / 16.5) + 0.08 * cos(2 * $pi * t / 16.5); LCF[i * 32 + k] = (abs(t) < 0.000001 ? 1 : sin($pi * t) / ($pi * t)) * w; sm += LCF[i * 32 + k]; k += 1; );
+    k = 0; loop(32, LCF[i * 32 + k] /= sm; k += 1; ); i += 1; );
+);
+function lm_size() ( lm_coef(); lm_n = max(8, floor(0.0015 * srate + 0.5)); lm_d = lm_n + 16; memset(LXH, 0, 128); lm_w = lm_bs = 0; lm_g = 1; lm_hc = 0; lm_sk = 0; memset(LKA, 0, 5 * LAN); );
+function lm_ip(o) local(m, i, k, v) (
+  m = 0; i = 0;
+  max(abs(LXH[o + ((lm_w - 16) & 63)]), abs(LXH[o + ((lm_w - 15) & 63)])) > 0.6 * lm_c ? loop(3, v = 0; k = 0; loop(32, v += LCF[i * 32 + k] * LXH[o + ((lm_w - 31 + k) & 63)]; k += 1; ); m = max(m, abs(v)); i += 1; );
+  m;
+);
+function lm_run(a, b) local(p, t, j, m, r, k) (
+  LXH[lm_w & 63] = a; LXH[64 + (lm_w & 63)] = b;
+  p = max(abs(a), abs(b));
+  p > 0.6 * lm_c ? lm_sk = 40 : lm_sk -= 1;
+  lm_sk > 0 ? p = max(p, 1.03 * max(lm_ip(0), lm_ip(64)));
+  t = p > lm_c ? lm_c / p : 1;
+  LKA[lm_w] = a; LKA[LAN + lm_w] = b; LMB[lm_w] = t;
+  t < 1 ? lm_hc = lm_n + 18 : lm_hc -= 1;
+  m = 1; lm_hc > 0 ? ( j = 0; loop(lm_n + 17, k = (lm_w - j) & (LAN - 1); m = min(m, LMB[k]); j += 1; ); );
+  LBB[lm_w] = m; lm_bs += m - LBB[(lm_w - lm_n) & (LAN - 1)];
+  r = lm_bs / lm_n;
+  r < lm_g ? lm_g = r : lm_g += lm_kr * (r - lm_g);
+  k = (lm_w - lm_d) & (LAN - 1);
+  lm_a = LKA[k] * lm_g; lm_b = LKA[LAN + k] * lm_g;
+  lm_w = (lm_w + 1) & (LAN - 1);
+);
+
+function ne_chain(l, r) (
+  l *= ne_lg; r *= ne_lg;
+  l = eqL.ne_eq1(l); r = eqR.ne_eq1(r);
+  ne_comp(l, r); l = ne_cl; r = ne_cr;
+  ne_ww > 0.00001 ? ( l = wmL.ne_warm(l); r = wmR.ne_warm(r); );
+  ne_dess(l, r); l = ne_dl; r = ne_dr;
+  ne_rsa > 0.00001 ? ( l = rsL.ne_rs1(l); r = rsR.ne_rs1(r); );
+  ne_pl = l; ne_pr = r;
+);
+function ne_clear() (
+  uxL.os_clr(); uxR.os_clr(); dnL.os_clr(); dnR.os_clr();
+  eqL.ne_eq1z(); eqR.ne_eq1z(); rsL.ne_rs1z(); rsR.ne_rs1z(); wmL.ne_warmz(); wmR.ne_warmz();
+  ne_gL = ne_gR = 0; ne_msL = ne_msR = 0;
+  dsL.ne_bqz(); dsR.ne_bqz(); scL.ne_bqz(); scR.ne_bqz(); msH.ne_bqz(); ne_dse = 0;
+  ne_pe = 0; ne_mse = 0;
+);
+function ne_reset() (
+  ne_clear(); memset(BY_BUF, 0, 2 * BY_N);
+  lm_size();
+  ne_fi = 0;
+);
+
+function ne_coef() local(fs, k, d) (
+  fs = srate * os_f;
+  ne_dc = 1 - 2 * $pi * 5 / fs;
+  ne_bqc(CEQ, 1, 1100, 0.5 * ne_ti, 0.5, fs);
+  ne_bqc(CEQ + 5, 2, 1100, -0.5 * ne_ti, 0.5, fs);
+  ne_bqc(CEQ + 10, 1, 110, ne_ba, 0.7071, fs);
+  ne_bqc(CEQ + 15, 0, 1100, ne_mi, 0.6, fs);
+  ne_bqc(CEQ + 20, 2, 6600, ne_hi, 0.7071, fs);
+  ne_bqc(CRS, 0, 220, -3 * ne_r1, 2, fs);
+  ne_bqc(CRS + 5, 0, 330, -3 * ne_r2, 2, fs);
+  ne_bqc(CRS + 10, 0, 3300, -3 * ne_r3, 2, fs);
+  ne_bqc(CRS + 15, 0, 6600, -3 * ne_r4, 2, fs);
+  ne_bqc(CDS, 3, 6600, 0, 0.7071, fs);
+  ne_bqc(CSC, 4, 88, 0, 0.7071, fs);
+  ne_rmk = ne_tc(30, fs); ne_cat = ne_tc(20, fs); ne_crl = ne_tc(250, fs);
+  ne_dsa = ne_tc(0.3, fs); ne_dsr = ne_tc(60, fs);
+  k = 1 + 1.6 * ne_wa; ne_wk = k; ne_wb = 0.12 * ne_wa; ne_wr = ne_th(ne_wb);
+  d = (ne_th(ne_wb + 0.001) - ne_th(ne_wb - 0.001)) / 0.002;
+  ne_wn = 1 / (k * d);
+  ne_bqc(CMS, 4, max(ne_mf, 20), 0, 0.7071, srate);
+);
+
+PT = 6000000; DF = 6100000;
+function ne_q4(a, b, c, d, e, f, g, h) ( PT[ne_wp] = a; PT[ne_wp + 1] = b; PT[ne_wp + 2] = c; PT[ne_wp + 3] = d; PT[ne_wp + 4] = e; PT[ne_wp + 5] = f; PT[ne_wp + 6] = g; PT[ne_wp + 7] = h; ne_wp += 8; );
+function ne_pnew(n) ( PT[ne_wp] = 0; ne_wp += 1; PT[1000 + n] = ne_wp; );
+DF[2] = 0; DF[3] = 20; DF[4] = 0; DF[5] = 0; DF[6] = 0; DF[7] = 0; DF[8] = 0; DF[9] = 1;
+DF[10] = 0; DF[11] = 0; DF[12] = 0; DF[13] = 0; DF[14] = 100; DF[15] = 1;
+ne_wp = 2000;
+PT[1001] = ne_wp; ne_pnew(2);
+ne_q4(2, 3, 8, 3, 4, 0.5, 7, 1); ne_q4(10, 2, 10, 2, 10, 2, 10, 2); ne_pnew(3);
+ne_q4(2, 8, 8, 5, 3, 30, 7, 1.5); ne_q4(10, 4, 13, 110, 14, 110, 12, 1); ne_pnew(4);
+ne_q4(2, 6, 8, 4, 3, 55, 4, 1); ne_q4(6, -1, 7, 0.5, 11, 1, 11, 1); ne_pnew(5);
+ne_q4(2, 3, 8, 2, 3, 10, 4, -0.5); ne_q4(7, 2, 14, 115, 10, 2, 10, 2); ne_pnew(6);
+ne_q4(2, 7, 8, 6, 3, 35, 4, 1.5); ne_q4(5, 2, 13, 150, 11, 2, 15, 0); ne_pnew(7);
+ne_q4(2, 5, 8, 3, 3, 15, 10, 2); ne_q4(15, 2, 7, 0.5, 7, 0.5, 7, 0.5); ne_pnew(8);
+ne_q4(2, 4, 8, 3, 6, 1.5, 7, 1); ne_q4(10, 5, 11, 1, 11, 1, 11, 1); ne_pnew(9);
+function load_preset(p) local(i, q) (
+  p = max(1, min(8, p | 0));
+  i = 2; loop(14, slider(i) = DF[i]; i += 1; );
+  q = PT[1000 + p];
+  p > 1 ? ( loop(64, PT[q] > 0 ? ( slider(PT[q]) = PT[q + 1]; q += 2; ); ); );
+  i = 2; loop(14, ui_auto(i); i += 1; );
+  pr_cur = p;
+);
+
+function ne_srinit() (
+  ne_sr = srate;
+  c_kn = ne_tc(30, srate);
+  c_sw = ne_tc(15, srate);
+  c_tk = 1 - exp(-32 / (0.03 * srate));
+  ne_fis = 1 / (0.01 * srate);
+  ne_pkr = exp(-1 / (1.5 * srate)); ne_msk = ne_tc(600, srate);
+  lm_size(); lm_kr = ne_tc(100, srate);
+  ne_clear();
+  ne_snap = 1;
+);
+os_design();
+os_f = os_tf = os_f2n(slider16);
+ne_srinit();
+os_base = lm_d;
+os_gsetup();
+ne_lg = 1; ne_fi = 1; ne_lkm = 1; ne_wd = 1; ne_mon = 0; ne_mf = 110;
+pdc_delay = os_base + os_lat(os_f);
+by_setup(1);
+
+!ui_dflt ? ( ui_sz = 0; pr_cur = 1; );
+ui_dflt = 1;
+
+function prs_hash() local(i, h) ( h = 0; i = 1; loop(16, h += slider(i) * (1 + i * 0.7071); i += 1; ); h; );
+function prs_same() local(h, r) ( h = prs_hash(); r = h == prs_h0; prs_h0 = h; r; );
+function prs_chk() local(k) (
+  prs_dirty > 0 ? (
+    k = prs_dirty; prs_dirty = 0; load_preset(k);
+    k <= 8 ? ( prs_sel = k; slider_automate(prs_sel); prs_cur_d = k; );
+    prs_last = prs_sel;
+  ) : prs_ok ? (
+    prs_sel = max(0, min(8, prs_sel | 0));
+    prs_hs = prs_same(); prs_sel != prs_last ? ( prs_last = prs_sel; prs_sel > 0 && prs_hs ? ( load_preset(prs_sel); prs_cur_d = prs_sel; ); );
+  ) : ( prs_last = prs_sel | 0; prs_ok = 1; );
+);
+prs_ok = 0; prs_dirty = 0;
+
+@slider
+(psw_view >= 0.5) != psw_last ? ( psw_last = psw_view >= 0.5; psw_all(psw_last); );
+prs_chk();
+os_base = lm_d;
+os_snap(slider(16));
+
+@serialize
+file_var(0, ui_sz);
+file_var(0, pr_cur);
+file_avail(0) != 0 ? file_var(0, prs_last) : prs_last = prs_sel | 0; prs_ok = 1;
+
+@block
+ne_lmo = -20 * log10(max(ne_lmgm, 0.000001)); ne_lmgm = 1;
+ext_gr_meter = min(-(ne_gro + ne_dso + ne_lmo), 0);
+ne_ds_d = max(ne_ds_d, ne_dso); ne_dso = 0; ne_lm_d = max(ne_lm_d, ne_lmo);
+prs_chk();
+srate != ne_sr ? ne_srinit();
+ne_now = time_precise();
+ne_tpr > 0 && ne_now - ne_tpr > max(0.25, 4 * samplesblock / srate) && !(play_position > ne_gpp && play_position - ne_gpp < 4 * ne_gpd + 0.05) ? ne_reset();
+ne_tpr = ne_now; ne_gpp = play_position; ne_gpd = samplesblock / srate;
+os_base = lm_d; os_tf = os_f2n(slider16); os_keep();
+pdc_bot_ch = 0; pdc_top_ch = 2;
+ne_lgt = ne_db(min(max(slider2, 0), 12));
+ne_wat = min(max(slider3, 0), 100) / 100;
+ne_wwt = min(ne_wat * 10, 1);
+ne_tit = min(max(slider4, -4), 4);
+ne_bat = min(max(slider5, -3), 3); ne_mit = min(max(slider6, -3), 3); ne_hit = min(max(slider7, -3), 3);
+ne_ga = min(max(slider8, 0), 10);
+ne_cwt = min(ne_ga / 0.5, 1);
+ne_thrt = -10 - 1.2 * ne_ga;
+ne_slpt = 1 - 1 / (1.5 + 0.15 * ne_ga);
+ne_mkt = 0.6 * ne_slpt * max(-6 - ne_thrt, 0);
+ne_lkt = slider9 >= 0.5;
+ne_dsv = min(max(slider10, 0), 10);
+ne_dswt = min(ne_dsv / 0.5, 1); ne_dsv >= 0.05 ? ( ne_dstt = -28 - 2 * ne_dsv; ne_dsdt = 1 + 0.6 * ne_dsv; );
+ne_r1t = slider11 >= 0.5 && slider11 < 1.5; ne_r2t = slider11 >= 1.5;
+ne_r3t = slider12 >= 0.5 && slider12 < 1.5; ne_r4t = slider12 >= 1.5;
+ne_mont = slider13 >= 20; ne_mft = min(max(slider13, 20), 330);
+ne_wdt = min(max(slider14, 0), 200) / 100;
+ne_cei = slider15 < 0.5 ? -0.3 : slider15 < 1.5 ? -1 : -2;
+lm_c = ne_db(ne_cei);
+ne_snap ? (
+  ne_lg = ne_lgt; ne_wa = ne_wat; ne_ww = ne_wwt; ne_ti = ne_tit; ne_ba = ne_bat; ne_mi = ne_mit; ne_hi = ne_hit;
+  ne_cw = ne_cwt; ne_thr = ne_thrt; ne_slp = ne_slpt; ne_mku = ne_mkt; ne_lkm = ne_lkt;
+  ne_dsw = ne_dswt; ne_dsth = ne_dstt; ne_dsdp = ne_dsdt;
+  ne_r1 = ne_r1t; ne_r2 = ne_r2t; ne_r3 = ne_r3t; ne_r4 = ne_r4t;
+  ne_mon = ne_mont; ne_mf = ne_mft; ne_wd = ne_wdt;
+  ne_coef();
+);
+ne_snap = 0;
+ne_pkL_d = max(ne_pkL_d, ne_pkLb); ne_pkR_d = max(ne_pkR_d, ne_pkRb); ne_pkLb = ne_pkRb = 0;
+ne_gr_d = max(ne_gr_d, ne_gro); ne_gro = 0;
+ne_dr_d = ne_mse > 0.0000001 ? 20 * log10(max(ne_pe, 0.0000001)) - 10 * log10(ne_mse) : -1;
+os_snapb(slider(16));
+
+@sample
+spl0 != spl0 ? spl0 = 0; spl1 != spl1 ? spl1 = 0;
+by_in();
+ne_xl = spl0; ne_xr = spl1;
+ne_lg += (ne_lgt - ne_lg) * c_kn;
+ne_cw += (ne_cwt - ne_cw) * c_kn; ne_thr += (ne_thrt - ne_thr) * c_kn; ne_slp += (ne_slpt - ne_slp) * c_kn; ne_mku += (ne_mkt - ne_mku) * c_kn;
+ne_lkm += (ne_lkt - ne_lkm) * c_sw;
+ne_ww += (ne_wwt - ne_ww) * c_kn;
+ne_dsw += (ne_dswt - ne_dsw) * c_sw; ne_dsth += (ne_dstt - ne_dsth) * c_kn; ne_dsdp += (ne_dsdt - ne_dsdp) * c_kn;
+ne_wd += (ne_wdt - ne_wd) * c_kn; ne_mon += (ne_mont - ne_mon) * c_sw;
+ne_rsa = max(max(ne_r1, ne_r2), max(ne_r3, ne_r4));
+(ne_tick += 1) >= 32 ? (
+  ne_tick = 0;
+  ne_wa += (ne_wat - ne_wa) * c_tk; ne_ti += (ne_tit - ne_ti) * c_tk;
+  ne_ba += (ne_bat - ne_ba) * c_tk; ne_mi += (ne_mit - ne_mi) * c_tk; ne_hi += (ne_hit - ne_hi) * c_tk;
+  ne_r1 += (ne_r1t - ne_r1) * c_tk; ne_r2 += (ne_r2t - ne_r2) * c_tk; ne_r3 += (ne_r3t - ne_r3) * c_tk; ne_r4 += (ne_r4t - ne_r4) * c_tk;
+  ne_mf *= exp((log(ne_mft) - log(ne_mf)) * c_tk);
+  ne_coef();
+);
+abs(ne_xl) < 0.000000000000001 ? ne_xl = 0; abs(ne_xr) < 0.000000000000001 ? ne_xr = 0;
+os_gate();
+os_chg ? ( ne_clear(); ne_coef(); os_hold += 2 * samplesblock; );
+uxL.os_up(ne_xl); uxR.os_up(ne_xr);
+os_f == 1 ? (
+  ne_chain(uxL.s0, uxR.s0); ne_yl = ne_pl; ne_yr = ne_pr;
+) : (
+  ne_chain(uxL.s0, uxR.s0); ne_a0 = ne_pl; ne_b0 = ne_pr;
+  ne_chain(uxL.s1, uxR.s1); ne_a1 = ne_pl; ne_b1 = ne_pr;
+  os_f == 2 ? ( ne_yl = dnL.os_dn(ne_a0, ne_a1, 0, 0); ne_yr = dnR.os_dn(ne_b0, ne_b1, 0, 0); ) : (
+    ne_chain(uxL.s2, uxR.s2); ne_a2 = ne_pl; ne_b2 = ne_pr;
+    ne_chain(uxL.s3, uxR.s3); ne_a3 = ne_pl; ne_b3 = ne_pr;
+    ne_yl = dnL.os_dn(ne_a0, ne_a1, ne_a2, ne_a3); ne_yr = dnR.os_dn(ne_b0, ne_b1, ne_b2, ne_b3);
+  );
+);
+ne_m = 0.5 * (ne_yl + ne_yr); ne_s = 0.5 * (ne_yl - ne_yr);
+ne_mon > 0.00001 ? ( ne_sh = msH.ne_bq(ne_s, CMS); ne_s += ne_mon * (ne_sh - ne_s); ) : msH.ne_bqz();
+ne_s *= ne_wd;
+ne_yl = ne_m + ne_s; ne_yr = ne_m - ne_s;
+lm_run(ne_yl, ne_yr);
+ne_lmgm = min(ne_lmgm, lm_g);
+ne_osg = os_g * os_g * (3 - 2 * os_g);
+ne_yl = lm_a * ne_osg; ne_yr = lm_b * ne_osg;
+ne_yl != ne_yl ? ne_yl = 0; ne_yr != ne_yr ? ne_yr = 0;
+ne_fi < 1 ? (
+  ne_fi = min(ne_fi + ne_fis, 1); ne_z = ne_fi * ne_fi * (3 - 2 * ne_fi);
+  ne_a = by_d == 0 ? by_il : BY_BUF[(by_w - by_d) & (BY_N - 1)]; ne_b = by_d == 0 ? by_ir : BY_BUF[BY_N + ((by_w - by_d) & (BY_N - 1))];
+  ne_yl = ne_a + (ne_yl - ne_a) * ne_z; ne_yr = ne_b + (ne_yr - ne_b) * ne_z;
+);
+spl0 = max(-4, min(4, ne_yl));
+spl1 = max(-4, min(4, ne_yr));
+ne_p = max(abs(spl0), abs(spl1));
+ne_pe = ne_p > ne_pe ? ne_p : ne_pe * ne_pkr;
+ne_mse += (0.5 * (spl0 * spl0 + spl1 * spl1) - ne_mse) * ne_msk;
+by_out();
+ne_pkLb = max(ne_pkLb, abs(spl0)); ne_pkRb = max(ne_pkRb, abs(spl1));
+
+@gfx 900 355
+ui_begin(900, 355);
+v5_begin();
+UF = 0xD9B8A0; UP = 0xCFAC92; UIK = 0x27303C; UW = 0x62424C;
+UB = 0x27303C; UKF = 0x74505A; UKH = 0x845E68; UKT = ui_mix(UKF, 0xFFFFFF, 0.08);
+UA = 0xF2E6D8; UH = 0x161C24; UR = 0x2F7F86;
+UC1 = 0x2F7F86; UC2 = 0x5FB0AE; UC3 = 0xF2E6D8;
+UD1 = 0x27303C; UDP = 0xF2E6D8; UTP = 0xF2E6D8; UCR = 0xF2E6D8; UCRP = 0x27303C;
+v5_led = 0xF0A030;
+sc != ug_fsc ? (
+  ug_fsc = sc;
+  ug_kt = ui_fitfont(8, 16 * sc) / (16 * sc);
+  ug_f6 = ui_fitfont(6, 26 * sc);
+);
+function ug_ft(px) ( gfx_setfont(8, "Trebuchet MS", px * ug_kt * sc, 'b'); );
+function ug_tl(x, cy, s) local(tw, th) ( gfx_measurestr(s, tw, th); gfx_x = x * sc; gfx_y = cy * sc - th * 0.5; gfx_drawstr(s); );
+function ug_tw(s) local(tw, th) ( gfx_measurestr(s, tw, th); tw / sc; );
+function ug_grad(x, y, w, h, c1, c2) local(r1, g1, b1, r2, g2, b2, x0, y0, x1, y1) (
+  r1 = ((c1 >> 16) & 255) / 255; g1 = ((c1 >> 8) & 255) / 255; b1 = (c1 & 255) / 255;
+  r2 = ((c2 >> 16) & 255) / 255; g2 = ((c2 >> 8) & 255) / 255; b2 = (c2 & 255) / 255;
+  x0 = floor(x * sc + 0.5); y0 = floor(y * sc + 0.5); x1 = floor((x + w) * sc + 0.5); y1 = floor((y + h) * sc + 0.5);
+  x1 > x0 && y1 > y0 ? gfx_gradrect(x0, y0, x1 - x0, y1 - y0, r1, g1, b1, 1, 0, 0, 0, 0, (r2 - r1) / (y1 - y0), (g2 - g1) / (y1 - y0), (b2 - b1) / (y1 - y0), 0);
+);
+function ug_rivet(x, y) ( ui_cola(0, 0.35); v5_d(x + 1, y + 1.5, 4); ui_col(0x8A9198); v5_d(x, y, 4); ui_col(0xB8BEC4); v5_d(x - 0.8, y - 0.8, 2.4); );
+function ug_cham(x, y, w, h, d, f, face) (
+  ui_cola(0xFFFFFF, 0.18); v5_r(x, y + h, w + 1, 1); v5_r(x + w, y, 1, h);
+  ui_col(ui_mix(f, 0, 0.30)); v5_q(x, y, x + w, y, x + w - d, y + d, x + d, y + d);
+  ui_col(ui_mix(f, 0, 0.20)); v5_q(x, y, x + d, y + d, x + d, y + h - d, x, y + h);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.10)); v5_q(x + w, y, x + w, y + h, x + w - d, y + h - d, x + w - d, y + d);
+  ui_col(ui_mix(f, 0xFFFFFF, 0.22)); v5_q(x, y + h, x + d, y + h - d, x + w - d, y + h - d, x + w, y + h);
+  ui_col(face); v5_r(x + d, y + d, w - 2 * d, h - 2 * d);
+);
+function ug_plate(x, y, w, h, ttl, rc) (
+  ug_cham(x, y, w, h, 3, UF, UP);
+  ug_ft(18); ui_col(UIK); ug_tl(x + 16, y + 21, ttl);
+  ui_col(rc); v5_r(x + 16, y + 33, ug_tw(ttl), 3);
+);
+function ug_marks(cx, cy, r, ink, ctr) local(i, t) (
+  ui_col(ink); i = 0;
+  loop(2, t = -0.75 * $pi + i * 1.5 * $pi; v5_sd(cx + sin(t) * (r + 5), cy - cos(t) * (r + 5), 1.7); i += 1; );
+  ctr ? v5_sd(cx, cy - r - 5, 1.7);
+);
+function ug_val(idx, fmt) (
+  idx == 8 && slider8 < 0.05 ? strcpy(#ug_vs, "OFF") :
+  idx == 10 && slider10 < 0.05 ? strcpy(#ug_vs, "OFF") :
+  idx == 3 && slider3 < 0.5 ? strcpy(#ug_vs, "OFF") :
+  idx == 13 ? ( slider13 < 20 ? strcpy(#ug_vs, "OFF") : sprintf(#ug_vs, "below %d Hz", floor(slider13 + 0.5)); ) :
+  idx == 4 ? ( abs(slider4) < 0.05 ? strcpy(#ug_vs, "FLAT") : slider4 > 0 ? sprintf(#ug_vs, "LOWS +%.1f dB", slider4) : sprintf(#ug_vs, "HIGHS +%.1f dB", -slider4); ) :
+  sprintf(#ug_vs, fmt, slider(idx));
+  #ug_vs;
+);
+function ug_dial(cx, cy, r, idx, lo, hi, def, lg, cap, pc, ink, ctr, fmt) local(n, k, e, x0, y0, w0) (
+  n = v5_ctl(idx, lo, hi, def, lg, v5_hitc(cx, cy, r + 8), 0, 200);
+  k = n + (v5_act ? 2 : 0);
+  ug_ckr || k != USCK[idx] ? (
+    USCK[idx] = k;
+    e = r + 13; x0 = floor((cx - e) * sc); y0 = floor((cy - e) * sc); w0 = ceil((cx + e) * sc) - x0;
+    gfx_dest = 120; gfx_a = 1; gfx_mode = 2; gfx_blit(119, 1, 0, x0, y0, w0, w0, x0, y0, w0, w0); gfx_mode = 0;
+    ink >= 0 ? ug_marks(cx, cy, r, ink, ctr);
+    v5_deskc(cx, cy, r, n, cap, pc, 0);
+    v5_act ? ( ui_cola(0xFFFFFF, 0.25); v5_arc(cx, cy, r + 1.5, -$pi, $pi, 1); );
+    gfx_dest = -1; gfx_a = 1; gfx_mode = 2; gfx_blit(120, 1, 0, x0, y0, w0, w0, x0, y0, w0, w0); gfx_mode = 0;
+  );
+  v5_act ? ( ug_hon = 1; ug_hx = cx; ug_hy = cy + r + 20; strcpy(#ug_hv, ug_val(idx, fmt)); );
+);
+function ug_lbl(cx, cy, r, lbl, ink) ( ug_ft(16); ui_col(ink); v5_t(cx, cy + r + 20, lbl); );
+function ug_rk(x, y, w, h, on, lg, led) local(gx, hv) (
+  hv = v5_hit(x, y, w, h);
+  ui_col(0x050606); v5_rr(x - 1, y - 1, w + 2, h + 2, 3);
+  ui_col(hv ? UKH : UKF); v5_rr(x, y, w, h, 3);
+  ui_cola(0, 0.45); v5_r(x + 1, y + 1, w - 2, 2); v5_r(x + 1, y + 1, 2, h - 2);
+  ui_cola(0xFFFFFF, 0.07); v5_r(x + 2, y + h - 1, w - 3, 1);
+  gx = x + 7;
+  ui_col(0x050606); v5_rr(gx, y + 5, 7, h - 10, 3.5);
+  on ? ( ui_cola(led, 0.25); v5_rr(gx - 3, y + 3, 13, h - 6, 5); ui_col(led); v5_rr(gx + 2, y + 6, 3, h - 12, 1.5); )
+     : ( ui_col(ui_mix(led, 0x0A0B0B, 0.75)); v5_rr(gx + 2, y + 6, 3, h - 12, 1.5); );
+  ug_ft(14); ui_col(on ? 0xF6F8F4 : 0xA8ACA6); v5_t((gx + 11 + x + w - 4) * 0.5, y + h * 0.5 + 0.5, lg);
+);
+function ug_tog(x, y, w, h, idx, lg, led) local(on) ( on = v5_toggle(idx, v5_hit(x, y, w, h)); ug_rk(x, y, w, h, on, lg, led); on; );
+function ug_lamp(cx, cy, col, lv) (
+  ui_col(0x050606); v5_sd(cx, cy, 5.2);
+  ui_col(ui_mix(ui_mix(col, 0x101010, 0.8), col, lv)); v5_sd(cx, cy, 4);
+  lv > 0.05 ? ( ui_cola(col, 0.3 * lv); v5_d(cx, cy, 8); ui_cola(0xFFFFFF, 0.5 * lv); v5_sd(cx - 1.2, cy - 1.2, 1.3); );
+);
+function ug_glass(x, y, w, h) local(c0, c1, c2) (
+  ui_col(0x050606); v5_rr(x - 6, y - 6, w + 12, h + 12, 5);
+  ui_col(0x1A1C1D); v5_rr(x - 3, y - 3, w + 6, h + 6, 3);
+  c0 = ui_mix(0xD8CCBE, 0xF6F0E8, 0.44); c1 = 0xF6F0E8; c2 = ui_mix(0xD8CCBE, 0xF6F0E8, 0.16);
+  ug_grad(x, y, w, h * 0.4, c0, c1); ug_grad(x, y + h * 0.4, w, h * 0.6, c1, c2);
+  ui_cola(0, 0.22); v5_r(x, y, w, 2); v5_r(x, y + 2, 2, h - 2);
+);
+function ug_arrkey(x, y, w, h, dir) local(cx, cy) (
+  v5_keycap(x, y, w, h, 0, UKF, UKT, v5_cr, "", -1);
+  cx = x + w / 2; cy = y + h * 0.40; ui_col(v5_cr);
+  dir < 0 ? gfx_triangle((cx - 5.5) * sc, cy * sc, (cx + 3.5) * sc, (cy - 5.5) * sc, (cx + 3.5) * sc, (cy + 5.5) * sc)
+          : gfx_triangle((cx + 5.5) * sc, cy * sc, (cx - 3.5) * sc, (cy - 5.5) * sc, (cx - 3.5) * sc, (cy + 5.5) * sc);
+);
+#ne_pm = "Init|Gentle Master|Loud Pop|Warm Rock|Open Acoustic|Club Low End|Streaming Safe|Vocal Forward";
+function ug_preset(x, y, w, cur) local(n, sel, open, gx, i) (
+  n = pk_pcount(#ne_pm); sel = 0; open = 0;
+  v5_pr && v5_drag == 0 && v5_hit(x + 76, y, 42, 26) ? ( sel = cur <= 1 || cur > n ? n : cur - 1; v5_drag = -1; );
+  v5_pr && v5_drag == 0 && v5_hit(x + 122, y, 42, 26) ? ( sel = cur >= n || cur < 1 ? 1 : cur + 1; v5_drag = -1; );
+  v5_pr && v5_drag == 0 && v5_hit(x, y, 72, 26) ? ( open = 1; v5_drag = -1; );
+  v5_keycap(x, y, 72, 26, 0, UKF, UKT, v5_cr, "", -1);
+  ug_ft(13); ug_tw("PRESETS") > 62 ? ug_ft(13 * 62 / ug_tw("PRESETS")); ui_col(v5_cr); v5_t(x + 36, y + 11.5, "PRESETS");
+  ug_arrkey(x + 76, y, 42, 26, -1); ug_arrkey(x + 122, y, 42, 26, 1);
+  gx = x + 174; ug_glass(gx, y + 2, w - 174, 22);
+  cur >= 1 && cur <= n ? pk_pitem(#ne_pm, cur, #ug_pl) : strcpy(#ug_pl, "--");
+  v5_lcdfit(#ug_pl, 16, w - 174 - 16, 12); ui_col(0x27303C); ug_tl(gx + 8, y + 13.5, #ug_pl);
+  v5_pr && v5_drag == 0 && v5_hit(gx, y + 2, w - 174, 22) ? ( open = 1; v5_drag = -1; );
+  open ? (
+    strcpy(#ug_pmm, ""); i = 1;
+    loop(n, i == cur ? strcat(#ug_pmm, "!"); strcat(#ug_pmm, pk_pitem(#ne_pm, i, #ug_pt)); strcat(#ug_pmm, "|"); i += 1; );
+    gfx_x = gx * sc; gfx_y = (y + 30) * sc; i = gfx_showmenu(#ug_pmm); i > 0 && i <= n ? sel = i;
+  );
+  sel;
+);
+function ug_sml(x, y) local(i, cur, on) (
+  cur = ui_sz == 1 ? 0 : ui_sz == 2 ? 2 : 1;
+  ui_col(ui_mix(UKF, 0, 0.5)); v5_rr(x - 2, y - 2, 84, 22, 3);
+  i = 0; loop(4, on = i < 3 ? i == cur : ui_help_open;
+    v5_pr && v5_drag == 0 && v5_hit(x + i * 20, y, 20, 18) ? (
+      i == 0 ? ui_sz = 1 : i == 1 ? ui_sz = 0 : i == 2 ? ui_sz = 2 : ( ui_help_open = 1; ui_help_new = 1; );
+      v5_drag = -1; on = 1;
+    );
+    ui_col(on ? 0xF0A030 : UKF); v5_r(x + i * 20 + (i > 0), y, 20 - (i > 0), 18);
+    on ? ( ui_cola(0xFFF0C8, 0.3); v5_r(x + i * 20 + 2, y + 2, 16, 14); );
+    ug_ft(11); ui_col(on ? 0x3A2408 : v5_cr); v5_t(x + i * 20 + 10, y + 9, i == 0 ? "S" : i == 1 ? "M" : i == 2 ? "L" : "?");
+    i += 1; );
+);
+function ug_vuface(x, y, w, h) (
+  ui_cola(0, 0.16); v5_r(x - 9, y - 9, w + 18, h + 18);
+  ui_cola(0, 0.22); v5_r(x - 9, y - 9, w + 18, 3); v5_r(x - 9, y - 6, 3, h + 15);
+  ui_cola(0xFFFFFF, 0.3); v5_r(x - 9, y + h + 7, w + 18, 2); v5_r(x + w + 7, y - 9, 2, h + 16);
+  ui_col(0x0C0C0C); v5_rr(x - 3, y - 3, w + 6, h + 6, 5);
+);
+function ug_drt(d) ( min(max((18 - d) / 15, -0.05), 1.05); );
+function ug_drm(x, y, w, h, dr, pkl) instance(vpos, vvel, vlt) local(fx, fy, fw, fh, rad, px, py, i, t, a, s, ang0, ang1, dt) (
+  ui_vu_dim = slider1 >= 0.5;
+  ui_spill((x - 3) * sc, (y - 3) * sc, (w + 6) * sc, (h + 6) * sc, 1);
+  ui_col(0x0C0C0C); v5_rr(x - 3, y - 3, w + 6, h + 6, 5);
+  fx = x + 3; fy = y + 3; fw = w - 6; fh = h - 6;
+  ui_glow(floor(fx * sc), floor(fy * sc), fw * sc, fh * sc, 1);
+  rad = min(w * 0.5, h * 0.95); px = fx + fw / 2; py = fy + fh + rad * 0.12;
+  ang0 = -0.72; ang1 = 1.44;
+  ui_col(0x1A1A1C); v5_arc(px, py, rad * 0.78, ang0, ang0 + ang1, 1.2);
+  ui_col(0x2E9A4A); v5_arc(px, py, rad * 0.8, ang0 + ang1 * ug_drt(9), ang0 + ang1 * ug_drt(6), 3);
+  ui_col(0xB8322A); v5_arc(px, py, rad * 0.8, ang0 + ang1 * ug_drt(5), ang0 + ang1, 2.6);
+  ug_ft(11); i = 0;
+  loop(6, s = i == 0 ? 18 : i == 1 ? 15 : i == 2 ? 12 : i == 3 ? 9 : i == 4 ? 6 : 3;
+    t = ug_drt(s); a = ang0 + ang1 * t;
+    ui_col(s <= 4 ? 0xB8322A : 0x1A1A1C); v5_sd(px + sin(a) * rad * 0.86, py - cos(a) * rad * 0.86, 1.4);
+    sprintf(#ug_ds, "%d", s); v5_t(px + sin(a) * rad * 1.0, py - cos(a) * rad * 1.0, #ug_ds);
+    i += 1; );
+  ug_ft(13); ui_col(0x1A1A1C); v5_t(px, fy + fh - 21, "DR");
+  t = dr < 0 ? -0.05 : ug_drt(dr);
+  dt = min(max(time_precise() - vlt, 0.001), 0.05); vlt = time_precise();
+  vvel += (60 * (t - vpos) - 14 * vvel) * dt; vpos = min(max(vpos + vvel * dt, -0.06), 1.06);
+  a = ang0 + ang1 * vpos;
+  ui_cola(0x5A3A10, 0.25); v5_ln(px + 1.5, py + 1.5, px + 1.5 + sin(a) * rad * 0.92, py + 1.5 - cos(a) * rad * 0.92, 1.2);
+  ui_col(0x151515); v5_ln(px, py, px + sin(a) * rad * 0.92, py - cos(a) * rad * 0.92, 1.3);
+  ui_col(0x1A1A1C); v5_rr(fx + fw / 2 - 18, fy + fh - 9, 36, 9, 2);
+  ui_col(0x050506); v5_sd(fx + fw - 8, fy + 8, 4.2);
+  ui_col(pkl ? 0xFF3A2A : 0x5A1410); v5_sd(fx + fw - 8, fy + 8, 3);
+  pkl ? ( ui_cola(0xFF3A2A, 0.25); v5_d(fx + fw - 8, fy + 8, 6); );
+);
+function ug_grcol(x, y, gr) local(i, d, c) (
+  ui_col(0x140E13); v5_rr(x - 9, y - 8, 18, 106, 4);
+  ui_cola(0, 0.4); v5_r(x - 8, y - 7, 16, 2);
+  i = 0;
+  loop(10,
+    d = i == 0 ? 0.5 : i == 1 ? 1 : i == 2 ? 1.5 : i == 3 ? 2 : i == 4 ? 3 : i == 5 ? 4 : i == 6 ? 5 : i == 7 ? 6 : i == 8 ? 8 : 10;
+    c = i < 5 ? 0x3CE05A : i < 8 ? 0xFFC81E : 0xFF3A2A;
+    ui_col(0x050506); v5_sd(x, y + i * 10, 4.4);
+    gr >= d ? ( ui_cola(c, 0.22); v5_d(x, y + i * 10, 6.5); ui_col(c); ) : ui_col(ui_mix(c, 0, 0.78));
+    v5_sd(x, y + i * 10, 3.3);
+    i += 1;
+  );
+);
+function ug_ledm(x, y, lv, ph) local(i, d, c, hp) (
+  ui_col(0x140E13); v5_rr(x - 9, y - 9, 18, 192, 4);
+  ui_cola(0, 0.4); v5_r(x - 8, y - 8, 16, 2);
+  hp = floor((ph + 42) / 3 + 0.5);
+  i = 0;
+  loop(16,
+    d = 3 - i * 3;
+    c = d >= 0 ? 0xFF3A2A : d >= -6 ? 0xFF8A1E : d >= -12 ? 0xFFC81E : d >= -24 ? 0x3CE05A : 0x3A9CFF;
+    ui_col(0x050606); v5_sd(x, y + i * 11.6, 4.4);
+    lv >= d - 1.5 || 15 - i == hp && ph > -42 ? ( ui_cola(c, 0.22); v5_d(x, y + i * 11.6, 6.5); ui_col(c); ) : ui_col(ui_mix(c, 0, 0.78));
+    v5_sd(x, y + i * 11.6, 3.3);
+    i += 1;
+  );
+);
+function ug_mbox(x, y, w, h, idx, items, n, cur) local(hv, i, cx, cy) (
+  hv = v5_hit(x, y, w, h);
+  ui_cola(0xFFFFFF, 0.2); v5_r(x, y + h, w + 1, 1.5); v5_r(x + w, y, 1.5, h + 1);
+  ui_col(hv ? ui_mix(UW, 0xFFFFFF, 0.06) : UW); v5_rr(x, y, w, h, 3);
+  ui_cola(0, 0.4); v5_r(x + 1, y + 1, w - 2, 2); v5_r(x + 1, y + 1, 2, h - 2);
+  ug_ft(14); ui_col(UA); v5_t(x + (w - 14) / 2, y + h / 2 + 0.5, pk_pitem(items, cur + 1, #ug_mi));
+  cx = x + w - 11; cy = y + h / 2 + 1; ui_col(hv ? UA : 0xCCAAB2);
+  gfx_triangle((cx - 4) * sc, (cy - 2.5) * sc, (cx + 4) * sc, (cy - 2.5) * sc, cx * sc, (cy + 3) * sc);
+  v5_pr && v5_drag == 0 && hv ? (
+    v5_drag = -1;
+    strcpy(#ug_vm, ""); i = 1;
+    loop(n, i == cur + 1 ? strcat(#ug_vm, "!"); strcat(#ug_vm, pk_pitem(items, i, #ug_mi)); i < n ? strcat(#ug_vm, "|"); i += 1; );
+    gfx_x = x * sc; gfx_y = (y + h + 2) * sc; i = gfx_showmenu(#ug_vm);
+    i > 0 ? ( slider(idx) = i - 1; ui_auto(idx); );
+  );
+);
+function ug_sl(cx, cy, s) ( ug_ft(13); ui_col(UIK); v5_t(cx, cy, s); );
+
+USCK = 7500000;
+ug_bk = gfx_w != ug_bw || gfx_h != ug_bh || sc != ug_bs;
+ug_bk ? (
+  ug_bw = gfx_w; ug_bh = gfx_h; ug_bs = sc;
+  gfx_setimgdim(119, 0, 0); gfx_setimgdim(119, gfx_w, gfx_h); gfx_dest = 119; gfx_a = 1; gfx_mode = 0;
+  ui_col(ui_mix(UF, 0, 0.3)); gfx_rect(0, 0, gfx_w, gfx_h);
+  ug_grad(0, 0, 900, 355, ui_mix(UF, 0xFFFFFF, 0.22), ui_mix(UF, 0, 0.22));
+  ui_cola(0xFFFFFF, 0.2); v5_r(0, 0, 900, 1.5); v5_r(0, 0, 1.5, 355);
+  ui_cola(0, 0.3); v5_r(0, 352, 900, 3); v5_r(897, 0, 3, 355);
+  ug_rivet(8, 8); ug_rivet(892, 8); ug_rivet(8, 347); ug_rivet(892, 347);
+
+  ui_col(UB); v5_r(16, 16, 868, 38);
+  ui_col(0x050606); v5_d(44, 35, 17); ui_col(v5_cr); v5_d(44, 35, 15); ui_col(UB); v5_d(44, 35, 13);
+  ug_ft(10); ui_col(0xF4F6F8); ui_ctext(44 * sc, 35 * sc, "GFX");
+  gfx_setfont(6, "Trebuchet MS", ug_f6, 'b'); ui_col(v5_cr); ug_tl(70, 35, "NENE"); ug_sx = 70 + ug_tw("NENE") + 8;
+  ug_ft(12); ui_col(ui_mix(v5_cr, UB, 0.45)); ug_tl(ug_sx, 40, "v5"); ug_sx += ug_tw("v5") + 12;
+  v5_stripes(ug_sx, 16, 54, UC1, UC2, UC3);
+  ui_col(0x050606); v5_r(16, 54, 868, 2);
+
+  ug_plate(16, 64, 200, 275, "LOUD", UR);
+  ug_plate(226, 64, 180, 275, "TONE", UR);
+  ug_plate(416, 64, 130, 275, "GLUE", UR);
+  ug_plate(556, 64, 140, 275, "CLEAN", UR);
+  ug_plate(706, 64, 178, 275, "OUTPUT", UR);
+
+  ug_vuface(41, 108, 150, 82);
+  ug_lbl(76, 262, 30, "LOUD", UIK); ug_lbl(166, 266, 18, "WARM", UIK);
+  ug_lbl(316, 152, 26, "TILT", UIK);
+  ug_lbl(262, 268, 16, "BASS", UIK); ug_lbl(316, 268, 16, "MID", UIK); ug_lbl(370, 268, 16, "HIGH", UIK);
+  ug_lbl(466, 160, 28, "GLUE", UIK); ug_sl(520, 116, "GR");
+  ug_lbl(626, 150, 22, "DE-ESS", UIK);
+  ug_sl(626, 226, "RES LOW"); ug_sl(626, 276, "RES HIGH");
+  ug_lbl(746, 136, 18, "WIDTH", UIK); ug_lbl(746, 214, 18, "MONO", UIK);
+  ug_sl(764, 280, "CEILING");
+  ug_sl(826, 318, "L"); ug_sl(852, 318, "R");
+  gfx_dest = -1;
+);
+ug_ckr = ug_bk;
+ug_bk ? ( gfx_setimgdim(120, 0, 0); gfx_setimgdim(120, gfx_w, gfx_h); gfx_dest = 120; gfx_x = 0; gfx_y = 0; gfx_a = 1; gfx_mode = 2; gfx_blit(119, 1, 0); gfx_mode = 0; gfx_dest = -1; );
+gfx_x = 0; gfx_y = 0; gfx_a = 1; gfx_mode = 2; gfx_blit(120, 1, 0); gfx_mode = 0;
+
+ug_hon = 0;
+!ug_ini ? ( ug_mlL = ug_mlR = ug_mpL = ug_mpR = -120; ug_dr = -1; ug_ini = 1; );
+ug_gr = ne_gr_d; ne_gr_d = 0; ug_grm = ug_gr > ug_grm ? ug_gr : ug_grm * 0.85;
+ug_dsv = ne_ds_d; ne_ds_d = 0; ug_dsm = ug_dsv > ug_dsm ? ug_dsv : ug_dsm * 0.85;
+ug_lmv = ne_lm_d; ne_lm_d = 0; ug_lmm = ug_lmv > ug_lmm ? ug_lmv : ug_lmm * 0.9;
+
+ne_dr_d >= 0 ? ( ug_dr = ug_dr < 0 ? ne_dr_d : ug_dr + (ne_dr_d - ug_dr) * 0.25; ) : ug_dr = -1;
+ug_lmm > 3 ? ug_lmt = time_precise();
+v5_pr && v5_drag == 0 && v5_hit(32, 99, 168, 100) ? ( ug_lmt = 0; v5_drag = -1; );
+ug_drm(41, 108, 150, 82, ug_dr, time_precise() - ug_lmt < 1.2);
+ug_dial(76, 262, 30, 2, 0, 12, 0, 0, UR, UTP, UIK, 0, "+%.1f dB");
+ug_dial(166, 266, 18, 3, 0, 100, 20, 0, UCR, UCRP, UIK, 0, "%d %%");
+
+ug_dial(316, 152, 26, 4, -4, 4, 0, 0, 0x5FB0AE, 0x10202C, UIK, 1, "");
+ug_dial(262, 268, 16, 5, -3, 3, 0, 0, 0xC08850, 0x23282A, UIK, 1, "%+.1f dB");
+ug_dial(316, 268, 16, 6, -3, 3, 0, 0, 0x8EC6F0, 0x10202C, UIK, 1, "%+.1f dB");
+ug_dial(370, 268, 16, 7, -3, 3, 0, 0, 0xEC7A6E, 0x2A0E0A, UIK, 1, "%+.1f dB");
+
+ug_dial(466, 160, 28, 8, 0, 10, 0, 0, UD1, UDP, UIK, 0, "%.1f");
+ug_grcol(520, 132, ug_grm);
+ug_tog(436, 290, 90, 24, 9, "LINK", 0x3CE05A);
+
+ug_dial(626, 150, 22, 10, 0, 10, 0, 0, UCR, UCRP, UIK, 0, "%.1f");
+ug_lamp(678, 85, 0xFFC81E, slider10 >= 0.05 ? min(max(ug_dsm / 3, 0), 1) : 0);
+ug_mbox(572, 238, 108, 26, 11, "OFF|220 Hz|330 Hz", 3, max(0, min(2, slider11 | 0)));
+ug_mbox(572, 288, 108, 26, 12, "OFF|3.3 kHz|6.6 kHz", 3, max(0, min(2, slider12 | 0)));
+
+ug_dial(746, 136, 18, 14, 0, 200, 100, 0, UD1, UDP, UIK, 1, "%d %%");
+ug_dial(746, 214, 18, 13, 0, 330, 0, 0, UD1, UDP, UIK, 0, "");
+ug_mbox(724, 292, 80, 24, 15, "-0.3|-1.0|-2.0", 3, max(0, min(2, slider15 | 0)));
+ug_pkL = ne_pkL_d; ne_pkL_d = 0; ug_pkR = ne_pkR_d; ne_pkR_d = 0;
+ug_dbL = ug_pkL > 0.0000001 ? 20 * log10(ug_pkL) : -120; ug_dbR = ug_pkR > 0.0000001 ? 20 * log10(ug_pkR) : -120;
+ug_mlL = ug_dbL > ug_mlL ? ug_dbL : max(ug_mlL - 0.6, -120); ug_mlR = ug_dbR > ug_mlR ? ug_dbR : max(ug_mlR - 0.6, -120);
+ug_dbL > ug_mpL ? ( ug_mpL = ug_dbL; ug_mtL = time_precise(); ) : time_precise() - ug_mtL > 1.2 ? ug_mpL = max(ug_mpL - 0.6, -120);
+ug_dbR > ug_mpR ? ( ug_mpR = ug_dbR; ug_mtR = time_precise(); ) : time_precise() - ug_mtR > 1.2 ? ug_mpR = max(ug_mpR - 0.6, -120);
+v5_pr && v5_drag == 0 && v5_hit(814, 104, 50, 200) ? ( ug_mpL = ug_mpR = -120; v5_drag = -1; );
+ug_ledm(826, 116, ug_mlL, ug_mpL);
+ug_ledm(852, 116, ug_mlR, ug_mpR);
+
+prs_cur_d > 0 ? ( pr_cur = prs_cur_d; prs_cur_d = 0; );
+ug_k = ug_preset(330, 22, 306, pr_cur);
+ug_k > 0 ? ( prs_dirty = ug_k; pr_cur = ug_k; );
+by_keywh(650, 22, 84, 28, 1, 7);
+os_key(766, 25, 16, 0xBFC6C8, 15);
+ug_sml(800, 27);
+
+ug_hon ? (
+  ug_ft(16); ug_hw = ug_tw(#ug_hv);
+  ui_col(UH); v5_rr(ug_hx - ug_hw / 2 - 6, ug_hy - 11, ug_hw + 12, 22, 3);
+  ui_col(UA); v5_t(ug_hx, ug_hy, #ug_hv);
+);
+mouse_wheel = 0;
+pk_end();
+ui_help_xh = 70;
+ui_name_keys(); ui_help(); prev_down = mdown;
+ui_help_open ? ( mouse_x = ui_mx; mouse_y = ui_my; psw_gt = psw_row(ui_help_cx + ui_help_cw * 0.5, ui_help_cy + 112 * ui_help_s, ui_help_s, 15, ui_help_clk, psw_view >= 0.5); psw_gt >= 0 ? ( psw_view = psw_gt; psw_allg(psw_gt); slider_automate(psw_view); ); );
+mouse_wheel = 0;
