@@ -1,7 +1,7 @@
 -- @description GFX - export pattern MIDI (a GFX drum pattern to a MIDI item)
 -- @author GardenFX
 -- by JGWizrad / Garden FX (GFX)
--- @version 1.0
+-- @version 1.1
 
 local GMEM = "GFX_Export"
 local SECTION = "GFX_Export_pattern"
@@ -58,7 +58,8 @@ local function export()
   local track = target_track(name)
   if not track then last.msg = "ADD A TRACK"; return end
 
-  local bars = bars_pick
+  local want = math.floor(reaper.gmem_read(6) + 0.5)
+  local bars = (want >= 1 and want <= 64) and want or bars_pick
   local total = bars * bar_qn
   reaper.Undo_BeginBlock()
   local pos = reaper.GetCursorPosition()
